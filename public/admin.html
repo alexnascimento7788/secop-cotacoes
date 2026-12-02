@@ -1008,6 +1008,15 @@
           <button class="btn btn-secondary" onclick="marcarTodasMigracoes(true)">✓ Marcar todas como executado</button>
           <button class="btn btn-secondary" onclick="marcarTodasMigracoes(false)">↺ Marcar todas como pendente</button>
         </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;padding:10px 12px;background:var(--surface-2);border-radius:8px;font-size:13px;flex-wrap:wrap;">
+          🗑️ Apagar automaticamente migrações <strong>já executadas</strong> com mais de
+          <input type="number" id="homolog-auto-delete-meses" min="1" step="1" style="width:60px;padding:4px 6px;" placeholder="—">
+          mês(es)
+          <button class="btn btn-secondary" onclick="salvarAutoDeleteMeses()">Salvar</button>
+          <span id="homolog-auto-delete-status" style="color:#888;"></span>
+          <span style="flex:1 1 auto;"></span>
+          <span style="color:#888;font-size:12px;">Nunca apaga migração pendente — só roda ao abrir esta aba.</span>
+        </div>
         <div id="homolog-lista"></div>
       </div>
       <button class="btn btn-primary" onclick="atualizarListaMigracoes()" title="Recarrega só a lista de migrações, sem sair da página"
@@ -2956,15 +2965,106 @@ function corBanco(banco) {
 }
 
 let _migsHomolog = [];
+let _migsHomologConfig = {};
 let _homologDestino = localStorage.getItem('homolog_destino') || 'sqlite';
 // Colapso é estado só de sessão (não persiste): chave = destino_id -> true/false.
 // Sem entrada aqui => usa o padrão (colapsado se já marcado como executado).
 let _migColapsadas = {};
+// Colapso dos GRUPOS (mês/semana), mesma lógica de sessão-só. Chave: 'm:AAAA-MM'
+// ou 'w:AAAA-MM:N'. Sem entrada aqui => usa o padrão calculado na hora.
+let _gruposColapsados = {};
 
 function mudarDestinoHomolog(destino) {
   _homologDestino = destino;
   localStorage.setItem('homolog_destino', destino);
-  carregarMigracoes();
+  renderizarMigracoes();
+}
+
+async function salvarAutoDeleteMeses() {
+  const input = document.getElementById('homolog-auto-delete-meses');
+  const meses = Number(input.value) || 0;
+  const status = document.getElementById('homolog-auto-delete-status');
+  try {
+    const res = await fetch('/api/admin/migracoes-homolog/config', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoDeleteMeses: meses }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || 'Erro ao salvar');
+    _migsHomologConfig.autoDeleteMeses = j.autoDeleteMeses;
+    status.textContent = j.autoDeleteMeses ? `✓ ativo (${j.autoDeleteMeses} mês(es))` : '✓ desligado';
+    toast(j.autoDeleteMeses ? 'Autodelete ativado.' : 'Autodelete desligado.', 'success');
+  } catch (e) {
+    toast('Erro: ' + e.message, 'error');
+  }
+}
+
+// ── Agrupamento por mês + semana (a lista cresceu muito pra ficar tudo liso) ──
+const NOMES_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+function mesKeyDe(m) { return (m.data || '0000-00').slice(0, 7); }
+
+function nomeMesAno(mesKey) {
+  const [ano, mes] = mesKey.split('-').map(Number);
+  if (!ano || !mes || mes < 1 || mes > 12) return mesKey || '(sem data)';
+  const nome = NOMES_MES[mes - 1];
+  return nome.charAt(0).toUpperCase() + nome.slice(1) + ' de ' + ano;
+}
+
+function rotuloSemana(mesKey, semana) {
+  const [ano, mes] = mesKey.split('-').map(Number);
+  const inicio = (semana - 1) * 7 + 1;
+  const ultimoDiaMes = (ano && mes) ? new Date(ano, mes, 0).getDate() : inicio + 6;
+  const fim = Math.min(inicio + 6, ultimoDiaMes);
+  const dd = n => String(n).padStart(2, '0');
+  return `${semana}ª semana (${dd(inicio)}–${dd(fim)})`;
+}
+
+// Agrupa em memória: [{ mesKey, itens, semanas: [{ semana, itens }] }], mais
+// recente primeiro (mês e, dentro dele, migração).
+function agruparMigracoes(migs) {
+  const porMes = new Map();
+  for (const m of migs) {
+    const mesKey = mesKeyDe(m);
+    if (!porMes.has(mesKey)) porMes.set(mesKey, []);
+    porMes.get(mesKey).push(m);
+  }
+  const meses = [...porMes.keys()].sort().reverse();
+  return meses.map(mesKey => {
+    const itens = porMes.get(mesKey).slice().sort((a, b) => (b.data || '').localeCompare(a.data || '') || String(b.id).localeCompare(String(a.id)));
+    const porSemana = new Map();
+    for (const m of itens) {
+      const dia = Number((m.data || '').slice(8, 10)) || 1;
+      const semana = Math.min(5, Math.max(1, Math.ceil(dia / 7)));
+      if (!porSemana.has(semana)) porSemana.set(semana, []);
+      porSemana.get(semana).push(m);
+    }
+    const semanas = [...porSemana.keys()].sort((a, b) => a - b).map(semana => ({ semana, itens: porSemana.get(semana) }));
+    return { mesKey, itens, semanas };
+  });
+}
+
+function migTemComandos(m) {
+  const campo = _homologDestino === 'sqlserver' ? 'comandos_sqlserver' : 'comandos';
+  return (m[campo] || []).length > 0;
+}
+
+function contarPendentes(itens) {
+  return itens.filter(m => migTemComandos(m) && !migExecutado(m.id)).length;
+}
+
+function chaveGrupoMes(mesKey) { return 'm:' + mesKey; }
+function chaveGrupoSemana(mesKey, semana) { return 'w:' + mesKey + ':' + semana; }
+
+function grupoColapsado(chave, padrao) {
+  return Object.prototype.hasOwnProperty.call(_gruposColapsados, chave) ? _gruposColapsados[chave] : padrao;
+}
+
+function toggleGrupo(chave, padrao) {
+  const y = window.scrollY;
+  _gruposColapsados[chave] = !grupoColapsado(chave, padrao);
+  renderizarMigracoes();
+  window.scrollTo(0, y);
 }
 
 function chaveMig(id) { return _homologDestino + '_' + id; }
@@ -3017,61 +3117,111 @@ async function atualizarListaMigracoes() {
   window.scrollTo(0, y);
 }
 
-async function carregarMigracoes() {
-  const box = document.getElementById('homolog-lista');
-  document.getElementById('homolog-sub-sqlite').className = 'btn ' + (_homologDestino === 'sqlite' ? 'btn-primary' : 'btn-secondary');
-  document.getElementById('homolog-sub-sqlserver').className = 'btn ' + (_homologDestino === 'sqlserver' ? 'btn-primary' : 'btn-secondary');
-  box.innerHTML = '<div style="color:#888;font-size:13px;">Carregando...</div>';
-  let migs = [];
-  try {
-    const res = await fetch('/api/admin/migracoes-homolog');
-    if (!res.ok) { box.innerHTML = '<div style="color:var(--vermelho);font-size:13px;">Indisponível (só no homolog).</div>'; return; }
-    migs = (await res.json()).migracoes || [];
-  } catch { box.innerHTML = '<div style="color:var(--vermelho);font-size:13px;">Falha ao carregar.</div>'; return; }
-  _migsHomolog = migs;
-  if (!migs.length) { box.innerHTML = '<div style="color:#888;font-size:13px;">Nenhuma migração registrada ainda.</div>'; return; }
-
+function renderCardMigracao(m) {
   const campoComandos = _homologDestino === 'sqlserver' ? 'comandos_sqlserver' : 'comandos';
   const rotuloDestino = _homologDestino === 'sqlserver' ? 'SQL Server (produção)' : 'DBeaver — SQLite';
   const iconeDestino = _homologDestino === 'sqlserver' ? '🧱' : '🗄️';
+  const lista = m[campoComandos] || [];
+  if (!lista.length) {
+    return `<div class="admin-card" style="margin-bottom:14px;opacity:.6;">
+      <strong>${escHtml(m.titulo || m.id)}</strong>
+      <span style="font-size:11px;color:#888;"> · ${escHtml(m.id)}</span>
+      <p style="font-size:12.5px;color:#888;margin-top:6px;">Sem comandos ${escHtml(rotuloDestino)} registrados.</p>
+    </div>`;
+  }
+  const idEsc = escHtml(m.id);
+  const feito = migExecutado(m.id);
+  const colapsada = migColapsada(m.id);
+  const comandos = lista.map(c => escHtml(c)).join('\n');
+  const cor = feito ? '#2e7d32' : '#c62828'; // verde = executado, vermelho = pendente
+  const banco = (m.banco || '?').toUpperCase();
+  return `<div class="admin-card mig-card" id="mig-card-${idEsc}" style="margin-bottom:14px;border-left:5px solid ${cor};${feito ? 'opacity:.7;' : ''}">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer;" onclick="toggleColapsoMigracao('${idEsc}')">
+      <span id="mig-chevron-${idEsc}" style="display:inline-block;transition:transform .2s ease;transform:rotate(${colapsada ? '-90deg' : '0deg'});">▾</span>
+      <strong>${escHtml(m.titulo || m.id)}</strong>
+      <span style="font-size:11px;color:#888;">${escHtml(m.data || '')} · ${escHtml(m.id)}</span>
+      <label style="margin-left:auto;font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;" onclick="event.stopPropagation()">
+        <input type="checkbox" ${feito ? 'checked' : ''} onchange="marcarMigracao('${idEsc}', this.checked)"> ✓ executado em ${escHtml(rotuloDestino)}
+      </label>
+    </div>
+    <div id="mig-body-${idEsc}" style="overflow:hidden;transition:max-height .25s ease, opacity .2s ease, margin-top .25s ease;max-height:${colapsada ? '0' : '2000px'};opacity:${colapsada ? '0' : '1'};margin-top:${colapsada ? '0' : '8px'};">
+      ${m.descricao ? `<p style="font-size:12.5px;color:#666;margin-bottom:8px;">${escHtml(m.descricao)}</p>` : ''}
+      <div id="mig-banner-${idEsc}" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px 8px 0 0;background:${cor};color:#fff;font-weight:700;font-size:13px;transition:background .2s ease;">
+        ${iconeDestino} Rodar no banco: <span style="letter-spacing:.5px;">${escHtml(banco)}</span>
+        <span style="margin-left:auto;font-weight:600;font-size:11.5px;opacity:.9;">${escHtml(rotuloDestino)}</span>
+      </div>
+      <pre id="mig-pre-${idEsc}" style="background:var(--surface-2);border:1px solid ${cor};border-top:none;border-radius:0 0 8px 8px;padding:12px;overflow:auto;max-height:420px;font-size:12.5px;white-space:pre;margin:0;transition:border-color .2s ease;">${comandos}</pre>
+      <div style="margin-top:8px;">
+        <button class="btn btn-secondary" onclick="event.stopPropagation();copiarMigracao('${idEsc}')">📋 Copiar comandos</button>
+      </div>
+    </div>
+  </div>`;
+}
 
-  box.innerHTML = migs.map(m => {
-    const lista = m[campoComandos] || [];
-    if (!lista.length) {
-      return `<div class="admin-card" style="margin-bottom:14px;opacity:.6;">
-        <strong>${escHtml(m.titulo || m.id)}</strong>
-        <span style="font-size:11px;color:#888;"> · ${escHtml(m.id)}</span>
-        <p style="font-size:12.5px;color:#888;margin-top:6px;">Sem comandos ${escHtml(rotuloDestino)} registrados.</p>
+// Renderiza a partir do cache em memória (_migsHomolog) — sem fetch. Usado
+// tanto depois de carregar do servidor quanto ao só abrir/fechar um grupo
+// (mês/semana), pra não re-buscar nem perder a posição de rolagem.
+function renderizarMigracoes() {
+  const box = document.getElementById('homolog-lista');
+  document.getElementById('homolog-sub-sqlite').className = 'btn ' + (_homologDestino === 'sqlite' ? 'btn-primary' : 'btn-secondary');
+  document.getElementById('homolog-sub-sqlserver').className = 'btn ' + (_homologDestino === 'sqlserver' ? 'btn-primary' : 'btn-secondary');
+  if (!_migsHomolog.length) { box.innerHTML = '<div style="color:#888;font-size:13px;">Nenhuma migração registrada ainda.</div>'; return; }
+
+  const grupos = agruparMigracoes(_migsHomolog);
+  box.innerHTML = grupos.map(({ mesKey, itens, semanas }, idx) => {
+    const chaveMes = chaveGrupoMes(mesKey);
+    const padraoMes = idx !== 0; // só o mês mais recente começa aberto
+    const colapsadoMes = grupoColapsado(chaveMes, padraoMes);
+    const pendentesMes = contarPendentes(itens);
+    const corMes = pendentesMes > 0 ? '#c62828' : '#2e7d32';
+
+    const corpoSemanas = semanas.map(({ semana, itens: itensSemana }) => {
+      const chaveSemana = chaveGrupoSemana(mesKey, semana);
+      const pendentesSemana = contarPendentes(itensSemana);
+      const padraoSemana = pendentesSemana === 0; // sem pendência fica fechada por padrão
+      const colapsadaSemana = grupoColapsado(chaveSemana, padraoSemana);
+      const corSemana = pendentesSemana > 0 ? '#c62828' : '#2e7d32';
+      return `<div style="margin:10px 0 10px 18px;">
+        <div style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:${corSemana};" onclick="toggleGrupo('${chaveSemana}', ${padraoSemana})">
+          <span style="display:inline-block;transition:transform .2s ease;transform:rotate(${colapsadaSemana ? '-90deg' : '0deg'});">▾</span>
+          ${escHtml(rotuloSemana(mesKey, semana))}
+          <span style="font-weight:400;color:#888;">— ${itensSemana.length} migração(ões)${pendentesSemana ? `, ${pendentesSemana} pendente(s)` : ''}</span>
+        </div>
+        <div style="margin-top:${colapsadaSemana ? '0' : '10px'};max-height:${colapsadaSemana ? '0' : 'none'};overflow:${colapsadaSemana ? 'hidden' : 'visible'};">
+          ${colapsadaSemana ? '' : itensSemana.map(renderCardMigracao).join('')}
+        </div>
       </div>`;
-    }
-    const idEsc = escHtml(m.id);
-    const feito = migExecutado(m.id);
-    const colapsada = migColapsada(m.id);
-    const comandos = lista.map(c => escHtml(c)).join('\n');
-    const cor = feito ? '#2e7d32' : '#c62828'; // verde = executado, vermelho = pendente
-    const banco = (m.banco || '?').toUpperCase();
-    return `<div class="admin-card mig-card" id="mig-card-${idEsc}" style="margin-bottom:14px;border-left:5px solid ${cor};${feito ? 'opacity:.7;' : ''}">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer;" onclick="toggleColapsoMigracao('${idEsc}')">
-        <span id="mig-chevron-${idEsc}" style="display:inline-block;transition:transform .2s ease;transform:rotate(${colapsada ? '-90deg' : '0deg'});">▾</span>
-        <strong>${escHtml(m.titulo || m.id)}</strong>
-        <span style="font-size:11px;color:#888;">${escHtml(m.data || '')} · ${escHtml(m.id)}</span>
-        <label style="margin-left:auto;font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;" onclick="event.stopPropagation()">
-          <input type="checkbox" ${feito ? 'checked' : ''} onchange="marcarMigracao('${idEsc}', this.checked)"> ✓ executado em ${escHtml(rotuloDestino)}
-        </label>
+    }).join('');
+
+    return `<div class="admin-card" style="margin-bottom:16px;border-left:5px solid ${corMes};">
+      <div style="display:flex;align-items:center;gap:10px;cursor:pointer;" onclick="toggleGrupo('${chaveMes}', ${padraoMes})">
+        <span style="display:inline-block;transition:transform .2s ease;transform:rotate(${colapsadoMes ? '-90deg' : '0deg'});font-size:15px;">▾</span>
+        <strong style="font-size:15px;">${escHtml(nomeMesAno(mesKey))}</strong>
+        <span style="color:#888;font-size:13px;">— ${itens.length} migração(ões)${pendentesMes ? `, ${pendentesMes} pendente(s)` : ''}</span>
       </div>
-      <div id="mig-body-${idEsc}" style="overflow:hidden;transition:max-height .25s ease, opacity .2s ease, margin-top .25s ease;max-height:${colapsada ? '0' : '2000px'};opacity:${colapsada ? '0' : '1'};margin-top:${colapsada ? '0' : '8px'};">
-        ${m.descricao ? `<p style="font-size:12.5px;color:#666;margin-bottom:8px;">${escHtml(m.descricao)}</p>` : ''}
-        <div id="mig-banner-${idEsc}" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px 8px 0 0;background:${cor};color:#fff;font-weight:700;font-size:13px;transition:background .2s ease;">
-          ${iconeDestino} Rodar no banco: <span style="letter-spacing:.5px;">${escHtml(banco)}</span>
-          <span style="margin-left:auto;font-weight:600;font-size:11.5px;opacity:.9;">${escHtml(rotuloDestino)}</span>
-        </div>
-        <pre id="mig-pre-${idEsc}" style="background:var(--surface-2);border:1px solid ${cor};border-top:none;border-radius:0 0 8px 8px;padding:12px;overflow:auto;max-height:420px;font-size:12.5px;white-space:pre;margin:0;transition:border-color .2s ease;">${comandos}</pre>
-        <div style="margin-top:8px;">
-          <button class="btn btn-secondary" onclick="event.stopPropagation();copiarMigracao('${idEsc}')">📋 Copiar comandos</button>
-        </div>
-      </div>
+      ${colapsadoMes ? '' : corpoSemanas}
     </div>`;
   }).join('');
+}
+
+async function carregarMigracoes() {
+  const box = document.getElementById('homolog-lista');
+  box.innerHTML = '<div style="color:#888;font-size:13px;">Carregando...</div>';
+  let migs = [], config = {};
+  try {
+    const res = await fetch('/api/admin/migracoes-homolog');
+    if (!res.ok) { box.innerHTML = '<div style="color:var(--vermelho);font-size:13px;">Indisponível (só no homolog).</div>'; return; }
+    const j = await res.json();
+    migs = j.migracoes || [];
+    config = j.config || {};
+  } catch { box.innerHTML = '<div style="color:var(--vermelho);font-size:13px;">Falha ao carregar.</div>'; return; }
+  _migsHomolog = migs;
+  _migsHomologConfig = config;
+  const inputMeses = document.getElementById('homolog-auto-delete-meses');
+  const statusMeses = document.getElementById('homolog-auto-delete-status');
+  if (inputMeses) inputMeses.value = config.autoDeleteMeses || '';
+  if (statusMeses) statusMeses.textContent = config.autoDeleteMeses ? `✓ ativo (${config.autoDeleteMeses} mês(es))` : 'desligado';
+  renderizarMigracoes();
 }
 
 async function marcarMigracao(id, feito) {

@@ -982,15 +982,72 @@ router.post('/api/admin/secad-gateway/sincronizar', requireAdminAny, async (req,
 // Ferramenta interna do master, SÓ em homolog. Lê a lista local de comandos SQL
 // (migracoes-homolog.json, gitignored — mora só aqui). Em produção o marcador
 // .homolog não existe → 404, a aba nunca aparece.
+// Uma migração só é candidata a apagar automaticamente (ver purgarMigracoesAntigas
+// abaixo) se já estiver marcada como executada em TODOS os destinos pra que ela
+// tem comandos — nunca apaga algo que o Alex ainda não rodou em produção. Banco
+// sem equivalente SQL Server (ex. secop.db, ver [[project_secop_homolog_migracoes]])
+// não tem `comandos_sqlserver`, então só o lado sqlite importa pra ele.
+function migPodeAutoDeletar(m) {
+  const temSqlite = Array.isArray(m.comandos) && m.comandos.length > 0;
+  const temSqlserver = Array.isArray(m.comandos_sqlserver) && m.comandos_sqlserver.length > 0;
+  const okSqlite = !temSqlite || !!(m.executado && m.executado.sqlite);
+  const okSqlserver = !temSqlserver || !!(m.executado && m.executado.sqlserver);
+  return okSqlite && okSqlserver;
+}
+
+function dataMenosMeses(meses) {
+  const d = new Date();
+  d.setMonth(d.getMonth() - meses);
+  return d.toISOString().slice(0, 10);
+}
+
+// Apaga só migrações ANTIGAS (mais velhas que `config.autoDeleteMeses`) E já
+// totalmente executadas (ver migPodeAutoDeletar). `autoDeleteMeses` vazio/0
+// desliga o recurso (padrão: desligado, até o master configurar um valor).
+function purgarMigracoesAntigas(dados) {
+  const meses = Number(dados.config && dados.config.autoDeleteMeses) || 0;
+  if (meses <= 0) return 0;
+  const corte = dataMenosMeses(meses);
+  const antes = dados.migracoes.length;
+  dados.migracoes = dados.migracoes.filter(m => {
+    const antiga = (m.data || '9999-99-99') < corte;
+    return !(antiga && migPodeAutoDeletar(m));
+  });
+  return antes - dados.migracoes.length;
+}
+
 router.get('/api/admin/migracoes-homolog', requireAdminAny, (req, res) => {
   if (!IS_HOMOLOG) return res.status(404).json({ error: 'Indisponível fora do homolog.' });
   if (req.user.username !== 'master') return res.status(403).json({ error: 'Restrito ao master.' });
   res.set('Cache-Control', 'no-store');
-  let dados = { migracoes: [] };
+  let dados = { migracoes: [], config: {} };
   try { if (fs.existsSync(MIGRACOES_FILE)) dados = JSON.parse(fs.readFileSync(MIGRACOES_FILE, 'utf8')); } catch (e) {
     return res.status(500).json({ error: 'Falha ao ler a lista de migrações: ' + e.message });
   }
-  res.json({ migracoes: dados.migracoes || [] });
+  dados.config = dados.config || {};
+  let removidas = 0;
+  try { removidas = purgarMigracoesAntigas(dados); } catch { removidas = 0; }
+  if (removidas > 0) {
+    salvarMigracoesHomolog(dados);
+    registrarLog(req, 'ADMIN', 'MIGRACOES_HOMOLOG_AUTODELETE', `Apagou ${removidas} migração(ões) já executada(s) com mais de ${dados.config.autoDeleteMeses} mês(es).`);
+  }
+  res.json({ migracoes: dados.migracoes || [], config: dados.config });
+});
+
+// Configura (ou desliga, com null/0) o autodelete de migrações antigas já
+// executadas. Pedido do Alex (2026-12-02): a lista estava crescendo demais.
+router.patch('/api/admin/migracoes-homolog/config', requireAdminAny, (req, res) => {
+  if (!IS_HOMOLOG) return res.status(404).json({ error: 'Indisponível fora do homolog.' });
+  if (req.user.username !== 'master') return res.status(403).json({ error: 'Restrito ao master.' });
+  const meses = Number(req.body?.autoDeleteMeses) || 0;
+  if (meses < 0) return res.status(400).json({ error: 'Valor inválido.' });
+  let dados;
+  try { dados = lerMigracoesHomolog(); } catch (e) { return res.status(500).json({ error: 'Falha ao ler: ' + e.message }); }
+  dados.config = dados.config || {};
+  dados.config.autoDeleteMeses = meses > 0 ? meses : null;
+  salvarMigracoesHomolog(dados);
+  registrarLog(req, 'ADMIN', 'MIGRACOES_HOMOLOG_CONFIG', meses > 0 ? `Ativou autodelete de migrações executadas com mais de ${meses} mês(es).` : 'Desligou o autodelete de migrações.');
+  res.json({ ok: true, autoDeleteMeses: dados.config.autoDeleteMeses });
 });
 
 // "Executado" virou estado do SERVIDOR (campo `executado: {sqlite, sqlserver}`
@@ -1003,9 +1060,9 @@ router.get('/api/admin/migracoes-homolog', requireAdminAny, (req, res) => {
 // arquivo elimina essa classe de bug inteira: fica igual pra qualquer
 // navegador/máquina, sobrevive a restart do serviço e a troca de origem.
 function lerMigracoesHomolog() {
-  if (!fs.existsSync(MIGRACOES_FILE)) return { migracoes: [] };
+  if (!fs.existsSync(MIGRACOES_FILE)) return { migracoes: [], config: {} };
   const dados = JSON.parse(fs.readFileSync(MIGRACOES_FILE, 'utf8'));
-  return { migracoes: dados.migracoes || [] };
+  return { migracoes: dados.migracoes || [], config: dados.config || {} };
 }
 function salvarMigracoesHomolog(dados) {
   fs.writeFileSync(MIGRACOES_FILE, JSON.stringify(dados, null, 2), 'utf8');
