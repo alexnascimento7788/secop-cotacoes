@@ -1525,7 +1525,12 @@ async function popularSelectDfdsExecucao() {
   try {
     const [setoresRes, naturezaRes] = await Promise.all([
       fetch('/api/pac/setores'),
-      fetch('/api/pac/parametros?lista=natureza_orcamentaria'),
+      // Natureza Orçamentária (campo de Solicitações) usa a MESMA lista
+      // 'natureza' da Consolidação/orçamento — pedido do Alex, 2026-12-04:
+      // "a natureza que preciso que apareça é a orçamentária, com os
+      // mesmos itens que tem em consolidação". Antes era uma lista própria
+      // ('natureza_orcamentaria'), sem seed nenhum — sempre vazia.
+      fetch('/api/pac/parametros?lista=natureza'),
     ]);
     const setores = setoresRes.ok ? await setoresRes.json() : [];
     const setorSel = document.getElementById('sol-setor-select');
