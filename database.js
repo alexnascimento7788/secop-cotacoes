@@ -1432,6 +1432,13 @@ function setupDb() {
     ['sim_nao', 'Sim/Não'],
     ['tipo_contratacao', 'Tipo de Contratação'],
     ['natureza_orcamentaria', 'Natureza Orçamentária'],
+    // Faltava aqui — a lista 'natureza' já existia com ~70 valores seedados
+    // (ver seedLista('natureza', [...]) acima) e é usada ao vivo em todo
+    // lugar (classificação Tipo→Subitem→Natureza, orçamento), mas sem
+    // categoria cadastrada ela nunca aparecia no seletor de Parâmetros — só
+    // dava pra confundir com "Natureza Orçamentária" (lista DIFERENTE, vazia
+    // por padrão, usada só em Solicitações). Achado do Alex, 2026-12-04.
+    ['natureza', 'Natureza'],
   ].forEach(([slug, label], i) => {
     try { _db.prepare(`INSERT INTO dfd_parametros_categorias (slug, label, ordem) VALUES (?, ?, ?)`).run(slug, label, i + 1); } catch {}
   });
