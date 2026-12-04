@@ -1433,20 +1433,25 @@ function setupDb() {
     ['tipo_contratacao', 'Tipo de Contratação'],
     // Faltava aqui — a lista 'natureza' já existia com ~70 valores seedados
     // (ver seedLista('natureza', [...]) acima) e é usada ao vivo em todo
-    // lugar (classificação Tipo→Subitem→Natureza, orçamento), mas sem
-    // categoria cadastrada ela nunca aparecia no seletor de Parâmetros.
-    // Achado do Alex, 2026-12-04.
-    ['natureza', 'Natureza'],
+    // lugar (classificação Tipo→Subitem→Natureza, orçamento, e também o
+    // campo "Natureza Orçamentária" de Solicitações, que lê esta MESMA
+    // lista — ver fetch em popularSelectDfdsExecucao, pac-gestao.js), mas
+    // sem categoria cadastrada ela nunca aparecia no seletor de Parâmetros.
+    // Rótulo é "Natureza Orçamentária" (não só "Natureza") por pedido
+    // explícito do Alex, 2026-12-04 — é como ele já chama essa lista, não
+    // um nome novo meu.
+    ['natureza', 'Natureza Orçamentária'],
   ].forEach(([slug, label], i) => {
     try { _db.prepare(`INSERT INTO dfd_parametros_categorias (slug, label, ordem) VALUES (?, ?, ?)`).run(slug, label, i + 1); } catch {}
   });
-  // 'natureza_orcamentaria' era uma 2ª lista, própria do campo "Natureza
-  // Orçamentária" de Solicitações — sem seed nenhum, sempre vazia, e fácil
-  // de confundir com 'natureza' (nome quase igual). Pedido do Alex,
-  // 2026-12-04: o campo de Solicitações deve usar os MESMOS itens de
-  // 'natureza' (ver fetch em popularSelectDfdsExecucao, pac-gestao.js) — a
-  // categoria separada não serve mais pra nada, remove (idempotente; não
-  // tinha valor cadastrado nela, nada se perde).
+  // Corrige o rótulo de quem já tinha a linha 'natureza' inserida com o
+  // nome antigo ("Natureza", sem "Orçamentária") — a linha acima só faz
+  // INSERT (ignorado se o slug já existe), não atualiza label de quem já
+  // rodou a versão anterior.
+  try { _db.exec(`UPDATE dfd_parametros_categorias SET label = 'Natureza Orçamentária' WHERE slug = 'natureza'`); } catch {}
+  // 'natureza_orcamentaria' era uma 2ª lista/categoria à parte, nunca
+  // seedada (sempre vazia) — removida, pra não ter 2 entradas quase
+  // idênticas (ver histórico em project_secop_pac_dfd.md, v4.70.1).
   try { _db.exec(`DELETE FROM dfd_parametros_categorias WHERE slug = 'natureza_orcamentaria'`); } catch {}
 
   // Orçamento de teste (pedido do Alex, 2026-09-24: "crie o orcamento 2026 -
