@@ -1630,6 +1630,10 @@ async function carregarConsolidacaoLista() {
 let _consolDfdId = null;
 let _consolDados = null; // { itens, totais... } — cache do GET /consolidado
 let _consolSubtabAtual = 'ativos';
+// Snapshot da última lista "ativos" renderizada na tela (já com os filtros
+// aplicados) — a exportação Excel usa exatamente isso, pra bater com o que
+// o Alex está vendo no momento de exportar.
+let _consolAtivosVisiveis = [];
 
 // ── Trava de concorrência POR LINHA na Consolidação (pedido do Alex,
 // 2026-11-26) — mesmo padrão ping/TTL de processo_lock/validacao_lock
@@ -1880,6 +1884,7 @@ async function renderConsolidadoDetalhe() {
       && (!filtroObjeto || String(v[idObjeto] || '').toLowerCase().includes(filtroObjeto));
   });
   const ativos = itens.filter(i => i.status_consolidacao !== 'cancelado');
+  _consolAtivosVisiveis = ativos;
 
   const totalColunas = 1 + (exibirCodigo ? 1 : 0) + colunasDfd.length + (temContrato ? 1 : 0) + 4;
   const thead = document.getElementById('consol-itens-thead');
@@ -1942,6 +1947,211 @@ async function renderConsolidadoDetalhe() {
     || `<tr><td colspan="${totalColunas}" style="padding:20px;text-align:center;color:var(--text-subtle);">Nenhum item ativo.</td></tr>`;
 
   if (_consolSubtabAtual === 'cancelados') renderConsolCancelados();
+}
+
+// ── Exportar Excel (pedido do Alex, 2026-12-03) ──────────────────────────────
+// Carrega o SheetJS só quando precisa (mesmo padrão de pac-concessionarios.js/
+// pac-importacao.js/secad-relatorios.js — cada arquivo duplica esse loader em
+// vez de depender de um script compartilhado, porque nem toda página carrega
+// todo .js). A versão "community" (xlsx.full.min.js) NÃO escreve estilo de
+// célula (negrito/cor/alinhamento) — só formato de número (`.z`), largura de
+// coluna (`!cols`) e altura de linha (`!rows`), confirmado testando o
+// round-trip do arquivo gerado antes de construir isto. Por isso: sem
+// "wrapText" de verdade, a quebra de linha de texto longo depende só do
+// caractere \n já embutido no valor (Excel sempre respeita \n dentro da
+// célula, com ou sem wrap) + a altura da linha calculada a partir de
+// linhasDeTexto() pra não cortar visualmente.
+async function carregarXLSXGestao() {
+  if (window.XLSX) return window.XLSX;
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    s.onload = () => resolve(window.XLSX);
+    s.onerror = () => reject(new Error('Falha ao carregar biblioteca Excel'));
+    document.head.appendChild(s);
+  });
+}
+
+// Data ISO ('AAAA-MM-DD') -> Date local (meio-dia, evita virar o dia por
+// fuso) pra escrever como data de verdade na célula (não texto), formatada
+// depois com `.z = 'dd/mm/yyyy'`.
+function dataExcel(iso) {
+  if (!iso) return null;
+  const [a, m, d] = String(iso).split(/[T ]/)[0].split('-').map(Number);
+  if (!a || !m || !d) return null;
+  return new Date(a, m - 1, d, 12);
+}
+
+// Quantas linhas visuais um valor ocupa (conta \n), pra dimensionar a altura
+// da linha da planilha — sem isso, um valor com quebra de linha fica cortado
+// (só a 1ª linha visível) porque a altura padrão da linha é pra 1 linha só.
+function linhasDeTexto(v) {
+  if (v === null || v === undefined) return 1;
+  return String(v).split('\n').length;
+}
+
+const EXPORT_CONSOL_PT_POR_LINHA = 15; // ~1 linha de texto corrido, fonte padrão
+
+function exportarConsolidadoExcel() {
+  (async () => {
+    const itens = _consolAtivosVisiveis;
+    if (!itens.length) { toast('Nenhum item para exportar (confira os filtros).', 'error'); return; }
+    let XLSX;
+    try { XLSX = await carregarXLSXGestao(); } catch (e) { toast(e.message, 'error'); return; }
+
+    const dfdInfo = _dfds.find(d => d.id === _consolDfdId) || {};
+    const colunasDfd = (_colunasCatalogo || []).filter(c => c.grupo === 'A' && c.slug !== 'numero_item');
+    const colunasContrato = (_colunasCatalogo || []).filter(c => c.grupo === 'C');
+    const colunaPossuiContrato = (_colunasCatalogo || []).find(c => c.slug === 'possui_contrato');
+    const temContrato = colunasContrato.length > 0;
+    const exibirCodigo = document.getElementById('consol-exibir-codigo').checked;
+
+    const SLUGS_ANTES_NATUREZA = ['tipo', 'subitem', 'descricao_objeto'];
+    const SLUGS_DEPOIS_NATUREZA = ['valor_estimado', 'fonte_pagadora', 'dependencia'];
+    const porSlug = s => colunasDfd.find(c => c.slug === s);
+    const colAntesNatureza = SLUGS_ANTES_NATUREZA.map(porSlug).filter(Boolean);
+    const colDepoisNatureza = SLUGS_DEPOIS_NATUREZA.map(porSlug).filter(Boolean);
+    const slugsReordenados = new Set([...SLUGS_ANTES_NATUREZA, ...SLUGS_DEPOIS_NATUREZA]);
+    const colResto = colunasDfd.filter(c => !slugsReordenados.has(c.slug));
+
+    // Largura de coluna (caracteres) por slug — cobre os casos conhecidos do
+    // catálogo; o default (18) cobre qualquer coluna nova que apareça depois
+    // sem quebrar a exportação.
+    const LARGURA_POR_SLUG = {
+      tipo: 16, subitem: 24, descricao_objeto: 45, unidade_medida: 12, quantidade: 10,
+      valor_estimado: 18, justificativa: 40, prioridade: 13, data_desejada: 14,
+      dependencia: 20, fonte_pagadora: 22, possui_contrato: 14, numero_contrato: 16,
+      razao_social: 28, data_vencimento: 14, contrato_renovado: 14,
+    };
+    const larguraColuna = c => LARGURA_POR_SLUG[c.slug] || 18;
+
+    // Monta as colunas de dados na mesma ordem já usada em tela (ver
+    // renderConsolidadoDetalhe), cada uma com como ler/formatar o valor.
+    const colunas = [];
+    colunas.push({ grupo: 'ITEM', label: 'Nº PAC', largura: 8, get: i => i.numero_pac ?? '' });
+    if (exibirCodigo) colunas.push({ grupo: 'ITEM', label: 'ID PAC', largura: 8, get: i => i.id });
+    colAntesNatureza.forEach(c => colunas.push(colunaCatalogoExcel(c, larguraColuna(c))));
+    colunas.push({ grupo: 'ITEM', label: 'Natureza', largura: 20, get: i => i.natureza_consolidacao || '' });
+    colDepoisNatureza.forEach(c => colunas.push(colunaCatalogoExcel(c, larguraColuna(c))));
+    colResto.forEach(c => colunas.push(colunaCatalogoExcel(c, larguraColuna(c))));
+    if (temContrato) {
+      if (colunaPossuiContrato) colunas.push(colunaCatalogoExcel(colunaPossuiContrato, larguraColuna(colunaPossuiContrato)));
+      colunasContrato.forEach(c => colunas.push(colunaCatalogoExcel(c, larguraColuna(c))));
+    }
+    colunas.push({ grupo: 'STATUS', label: 'Observação', largura: 32, get: i => i.observacao_consolidacao || '' });
+    colunas.push({
+      grupo: 'STATUS', label: 'Status', largura: 24,
+      get: i => ({ nao_iniciado: 'Não iniciado', em_analise: 'Em análise', finalizado: 'Consolidação finalizada', cancelado: 'Cancelado' }[i.status_consolidacao] || i.status_consolidacao),
+    });
+
+    // ── Cabeçalho com dados do DFD ───────────────────────────────────────────
+    const statusDfdMap = { aberto: 'Aberto', analise: 'Em análise', em_consolidacao: 'Em consolidação', consolidado: 'Consolidado', fechado: 'Fechado', cancelado: 'Cancelado' };
+    const setoresNoDfd = [...new Set(itens.map(i => i.setor_nome))];
+    const agora = new Date();
+    const aoa = [
+      [`CONSOLIDAÇÃO DO PAC — ${codigoDfd(dfdInfo)}`],
+      [],
+      ['Título do DFD', dfdInfo.titulo || ''],
+      ['Ano base', dfdInfo.ano_base || ''],
+      ['Status do DFD', statusDfdMap[dfdInfo.status] || dfdInfo.status || ''],
+      ['Data de entrega (setor)', dataExcel(dfdInfo.data_entrega) || ''],
+      ['Data de finalização', dataExcel(dfdInfo.data_encerramento) || ''],
+      ['Setores nesta exportação', setoresNoDfd.join(', ')],
+      ['Total de itens exportados', itens.length],
+      ['Exportado em', agora],
+      [],
+    ];
+    const LINHA_CABECALHO_DFD = aoa.length - 2; // linha "Exportado em" (0-based), pra formatar como data+hora
+
+    // ── 2 linhas de cabeçalho das colunas: grupo (mesclado) + campo ─────────
+    const linhaGrupo = colunas.map(() => '');
+    const linhaCampo = colunas.map(c => c.label);
+    const merges = [];
+    let i = 0;
+    while (i < colunas.length) {
+      const grupo = colunas[i].grupo;
+      let j = i;
+      while (j < colunas.length && colunas[j].grupo === grupo) j++;
+      const rotuloGrupo = { ITEM: 'DADOS DO ITEM (PAC)', CONTRATO: 'DADOS DO CONTRATO', STATUS: 'ACOMPANHAMENTO DA CONSOLIDAÇÃO' }[grupo] || grupo;
+      linhaGrupo[i] = rotuloGrupo;
+      if (j - 1 > i) merges.push({ s: { r: aoa.length, c: i }, e: { r: aoa.length, c: j - 1 } });
+      i = j;
+    }
+    aoa.push(linhaGrupo);
+    const LINHA_CAMPO = aoa.length;
+    aoa.push(linhaCampo);
+
+    // ── Linhas de dados, agrupadas por setor igual à tela ───────────────────
+    const linhasPorLinhaExcel = []; // paralelo a aoa, só pras linhas de dados: maior nº de \n da linha
+    let setorAtual = null;
+    itens.forEach(item => {
+      if (item.setor_nome !== setorAtual) {
+        setorAtual = item.setor_nome;
+        aoa.push([setorAtual]);
+        linhasPorLinhaExcel.push(1);
+      }
+      const valores = item.valores || {};
+      const linha = colunas.map(c => c.get(item, valores));
+      aoa.push(linha);
+      linhasPorLinhaExcel.push(Math.max(1, ...linha.map(linhasDeTexto)));
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true });
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(1, colunas.length - 1) } },
+      ...merges,
+    ];
+    ws['!cols'] = colunas.map(c => ({ wch: c.largura }));
+    ws['!rows'] = [];
+    ws['!rows'][LINHA_CABECALHO_DFD] = { hpt: EXPORT_CONSOL_PT_POR_LINHA };
+    linhasPorLinhaExcel.forEach((n, idx) => {
+      if (n > 1) ws['!rows'][LINHA_CAMPO + 1 + idx] = { hpt: n * EXPORT_CONSOL_PT_POR_LINHA };
+    });
+
+    // Formato de número por coluna (data/moeda/quantidade) — percorre só as
+    // linhas de dados (depois do cabeçalho de 2 linhas).
+    const primeiraLinhaDados = LINHA_CAMPO + 1;
+    colunas.forEach((c, colIdx) => {
+      if (!c.formato) return;
+      for (let r = primeiraLinhaDados; r < aoa.length; r++) {
+        const ref = XLSX.utils.encode_cell({ r, c: colIdx });
+        if (ws[ref] != null) ws[ref].z = c.formato;
+      }
+    });
+    const refExportadoEm = XLSX.utils.encode_cell({ r: LINHA_CABECALHO_DFD, c: 1 });
+    if (ws[refExportadoEm]) ws[refExportadoEm].z = 'dd/mm/yyyy hh:mm';
+    [5, 6].forEach(r => { // "Data de entrega" e "Data de finalização" no cabeçalho do DFD
+      const ref = XLSX.utils.encode_cell({ r, c: 1 });
+      if (ws[ref] && ws[ref].v instanceof Date) ws[ref].z = 'dd/mm/yyyy';
+    });
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Consolidação');
+    const nomeArquivo = `consolidacao-${codigoDfd(dfdInfo).toLowerCase()}-${agora.toISOString().slice(0, 10)}.xlsx`;
+    XLSX.writeFile(wb, nomeArquivo);
+  })().catch(e => toast('Erro ao exportar: ' + e.message, 'error'));
+}
+
+// Converte 1 coluna do catálogo (dfd_colunas_catalogo) pra config de coluna
+// Excel — decide valor cru + formato numérico a partir do tipo_input, igual
+// formatarValorColuna() faz pra tela, mas devolvendo tipo nativo (Date/number)
+// em vez de string formatada, pro Excel reconhecer como data/número de
+// verdade (e não como texto).
+function colunaCatalogoExcel(coluna, largura) {
+  const base = { grupo: coluna.grupo === 'C' ? 'CONTRATO' : 'ITEM', label: coluna.label, largura };
+  if (coluna.tipo_input === 'data') {
+    return { ...base, formato: 'dd/mm/yyyy', get: (item, valores) => dataExcel(valores[coluna.id]) };
+  }
+  if (coluna.tipo_input === 'moeda') {
+    return { ...base, formato: '"R$" #,##0.00', get: (item, valores) => (valores[coluna.id] != null && valores[coluna.id] !== '' ? Number(valores[coluna.id]) : null) };
+  }
+  if (coluna.tipo_input === 'numero') {
+    return { ...base, formato: '#,##0.##', get: (item, valores) => (valores[coluna.id] != null && valores[coluna.id] !== '' ? Number(valores[coluna.id]) : null) };
+  }
+  if (coluna.slug === 'fonte_pagadora') {
+    return { ...base, get: (item, valores) => textoRateioFonte(valores[coluna.id]) || valores[coluna.id] || '' };
+  }
+  return { ...base, get: (item, valores) => valores[coluna.id] ?? '' };
 }
 
 function badgeStatusConsolidacao(status) {

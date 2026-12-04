@@ -432,6 +432,10 @@
                   <input type="checkbox" id="consol-exibir-codigo" onchange="renderConsolidadoDetalhe()" style="width:auto;"> Exibir código
                 </label>
               </div>
+              <div class="form-group" style="min-width:auto;">
+                <label style="visibility:hidden;">.</label>
+                <button class="btn btn-secondary" onclick="exportarConsolidadoExcel()">📥 Exportar Excel</button>
+              </div>
             </div>
             <div class="consol-subtabs">
               <button class="consol-subtab active" data-subtab="ativos" onclick="mudarConsolSubtab('ativos')">Ativos</button>
