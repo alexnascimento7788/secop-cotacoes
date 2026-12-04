@@ -2190,11 +2190,16 @@ function renderCelulaConsolEditavel(item, coluna) {
   const valor = (item.valores || {})[coluna.id];
   const attrs = `data-item="${item.id}" data-coluna="${coluna.id}" data-tipo="${coluna.tipo_input}" class="filtro-moderno"`;
   if (coluna.tipo_input === 'auto') return `<td>${valor ?? ''}</td>`;
-  // Fonte pagadora rateada (JSON) fica só leitura aqui — editar via um select
-  // simples sobrescreveria o rateio inteiro por um valor único sem querer;
-  // quem edita rateio é sempre o gestor, em Lançamento (botão "⚖").
+  // Fonte pagadora já rateada (JSON): o <select> simples fica escondido (ia
+  // sobrescrever o rateio inteiro por um valor único sem querer), mas o
+  // botão "⚖" abre o MESMO modal de rateio, pré-carregado com os percentuais
+  // atuais — dá pra corrigir TU/MLP/RDC errados direto daqui, sem precisar
+  // ir em Lançamento. Pedido do Alex, 2026-12-04: analista do DEPLA pode
+  // corrigir qualquer informação durante a consolidação, inclusive isso —
+  // antes só dava pra ver o texto, sem botão de editar.
   if (coluna.slug === 'fonte_pagadora' && parseRateioFonte(valor)) {
-    return `<td><span style="font-size:12.5px;" title="Rateio definido em Lançamento — edite lá pra manter o percentual.">${textoRateioFonte(valor)}</span></td>`;
+    const btnRateio = `<button type="button" class="btn btn-secondary btn-xs" style="padding:2px 7px;flex-shrink:0;" onclick="abrirModalRateioFonteConsol(${item.id},${coluna.id})" title="Corrigir o rateio (percentuais) entre as fontes pagadoras">⚖</button>`;
+    return `<td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:12.5px;">${textoRateioFonte(valor)}</span>${btnRateio}</div></td>`;
   }
   if (coluna.tipo_input === 'select') {
     const opcoes = (_listasCacheConsol[coluna.lista] || []).map(o =>
