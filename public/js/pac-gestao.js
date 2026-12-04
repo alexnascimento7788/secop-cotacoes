@@ -2042,6 +2042,7 @@ function exportarConsolidadoExcel() {
     // Monta as colunas de dados na mesma ordem já usada em tela (ver
     // renderConsolidadoDetalhe), cada uma com como ler/formatar o valor.
     const colunas = [];
+    colunas.push({ grupo: 'ITEM', label: 'Setor', largura: 22, get: i => i.setor_nome || '' });
     colunas.push({ grupo: 'ITEM', label: 'Nº PAC', largura: 8, get: i => i.numero_pac ?? '' });
     if (exibirCodigo) colunas.push({ grupo: 'ITEM', label: 'ID PAC', largura: 8, get: i => i.id });
     colAntesNatureza.forEach(c => colunas.push(colunaCatalogoExcel(c, configColuna(c))));
@@ -2110,15 +2111,10 @@ function exportarConsolidadoExcel() {
     const linhaCampoRow = ws.addRow(colunas.map(c => c.label));
     linhaCampoRow.font = { bold: true };
 
-    // ── Linhas de dados, agrupadas por setor igual à tela ───────────────────
-    let setorAtual = null;
+    // ── Linhas de dados — Setor é a 1ª coluna de cada linha, repetido em
+    // toda linha (nada de mesclar numa linha separada: aqui cada linha tem
+    // que valer por si só, pra filtro/ordenação no Excel funcionar) ────────
     itens.forEach(item => {
-      if (item.setor_nome !== setorAtual) {
-        setorAtual = item.setor_nome;
-        const linhaSetor = ws.addRow([setorAtual]);
-        linhaSetor.font = { bold: true };
-        ws.mergeCells(linhaSetor.number, 1, linhaSetor.number, Math.max(2, colunas.length));
-      }
       const valores = item.valores || {};
       const valoresLinha = colunas.map(c => c.get(item, valores));
       const linha = ws.addRow(valoresLinha);
@@ -2152,7 +2148,10 @@ function colunaCatalogoExcel(coluna, config) {
     return { ...base, formato: '"R$" #,##0.00', get: (item, valores) => (valores[coluna.id] != null && valores[coluna.id] !== '' ? Number(valores[coluna.id]) : null) };
   }
   if (coluna.tipo_input === 'numero') {
-    return { ...base, formato: '#,##0.##', get: (item, valores) => (valores[coluna.id] != null && valores[coluna.id] !== '' ? Number(valores[coluna.id]) : null) };
+    // Sem numFmt customizado (fica "General") — formato com casa decimal
+    // opcional (ex.: "#,##0.##") deixava uma vírgula sobrando no fim de
+    // número inteiro no Excel do Alex; "General" nunca tem esse resíduo.
+    return { ...base, get: (item, valores) => (valores[coluna.id] != null && valores[coluna.id] !== '' ? Number(valores[coluna.id]) : null) };
   }
   if (coluna.slug === 'fonte_pagadora') {
     return { ...base, get: (item, valores) => textoRateioFonte(valores[coluna.id]) || valores[coluna.id] || '' };
