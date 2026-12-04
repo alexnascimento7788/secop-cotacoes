@@ -1431,17 +1431,23 @@ function setupDb() {
     ['unidade_medida', 'Unidade'],
     ['sim_nao', 'Sim/Não'],
     ['tipo_contratacao', 'Tipo de Contratação'],
-    ['natureza_orcamentaria', 'Natureza Orçamentária'],
     // Faltava aqui — a lista 'natureza' já existia com ~70 valores seedados
     // (ver seedLista('natureza', [...]) acima) e é usada ao vivo em todo
     // lugar (classificação Tipo→Subitem→Natureza, orçamento), mas sem
-    // categoria cadastrada ela nunca aparecia no seletor de Parâmetros — só
-    // dava pra confundir com "Natureza Orçamentária" (lista DIFERENTE, vazia
-    // por padrão, usada só em Solicitações). Achado do Alex, 2026-12-04.
+    // categoria cadastrada ela nunca aparecia no seletor de Parâmetros.
+    // Achado do Alex, 2026-12-04.
     ['natureza', 'Natureza'],
   ].forEach(([slug, label], i) => {
     try { _db.prepare(`INSERT INTO dfd_parametros_categorias (slug, label, ordem) VALUES (?, ?, ?)`).run(slug, label, i + 1); } catch {}
   });
+  // 'natureza_orcamentaria' era uma 2ª lista, própria do campo "Natureza
+  // Orçamentária" de Solicitações — sem seed nenhum, sempre vazia, e fácil
+  // de confundir com 'natureza' (nome quase igual). Pedido do Alex,
+  // 2026-12-04: o campo de Solicitações deve usar os MESMOS itens de
+  // 'natureza' (ver fetch em popularSelectDfdsExecucao, pac-gestao.js) — a
+  // categoria separada não serve mais pra nada, remove (idempotente; não
+  // tinha valor cadastrado nela, nada se perde).
+  try { _db.exec(`DELETE FROM dfd_parametros_categorias WHERE slug = 'natureza_orcamentaria'`); } catch {}
 
   // Orçamento de teste (pedido do Alex, 2026-09-24: "crie o orcamento 2026 -
   // teste para ja termos base a testar") — valores do PDF real do orçamento
