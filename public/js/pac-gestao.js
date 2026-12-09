@@ -2437,16 +2437,37 @@ async function salvarNaturezaConsolidacao(itemId, valor) {
   } catch { toast('Erro ao salvar natureza', 'error'); }
 }
 
-// Pedido do Alex, 2026-12-09: setor esqueceu de lançar algo e o DFD já saiu
-// de "aberto" — o DEPLA lança a linha faltante direto na Consolidação. 1ª
-// versão tinha um botão por setor e criava a linha direto na tabela sem
-// levar o usuário até ela ("a página nem corre para a nova linha"); agora é
-// um botão único (ao lado dos filtros), popup escolhe o setor, e depois de
-// criada a linha a tela rola e pisca até ela — mesmo padrão de
-// irParaItemPac() em pac-lancamento.js. A linha nasce em branco (preenche
-// depois célula a célula, igual qualquer linha já editável aqui) e entra na
-// posição certa da numeração (servidor desloca o resto — ver POST
-// .../consolidacao/itens em routes/pac.js).
+// Pedido do Alex, 2026-12-09, 2ª rodada: "quando digo popup, é uma página
+// para este lançamento específico" — a 1ª versão só escolhia o Setor e
+// criava a linha em branco pra preencher depois na tabela; ele queria
+// preencher os campos do item (Tipo, Objeto, Valor Estimado etc.) direto
+// aqui no popup, igual a cara das colunas do grupo A em Consolidação/
+// Lançamento, não um formulário inventado — mesma ordem de exibição de
+// renderConsolidadoDetalhe (SLUGS_ANTES/DEPOIS_NATUREZA) e mesmos tipos de
+// input de renderCelulaConsolEditavel (texto/select/textarea/moeda/número/
+// data), só que como campo de formulário em vez de célula de tabela.
+function campoFormularioDepla(coluna) {
+  const id = `depla-campo-${coluna.id}`;
+  if (coluna.tipo_input === 'select') {
+    const opcoes = (_listasCacheConsol[coluna.lista] || []).map(o =>
+      `<option value="${o.valor.replace(/"/g, '&quot;')}">${o.valor}</option>`).join('');
+    return `<div class="form-group"><label>${coluna.label}</label><select id="${id}" data-coluna="${coluna.id}"><option value="">—</option>${opcoes}</select></div>`;
+  }
+  if (coluna.tipo_input === 'textarea') {
+    return `<div class="form-group"><label>${coluna.label}</label><textarea id="${id}" data-coluna="${coluna.id}" rows="2"></textarea></div>`;
+  }
+  if (coluna.tipo_input === 'moeda') {
+    return `<div class="form-group"><label>${coluna.label}</label><input type="text" id="${id}" data-coluna="${coluna.id}" data-tipo="moeda" placeholder="0,00"></div>`;
+  }
+  if (coluna.tipo_input === 'numero') {
+    return `<div class="form-group"><label>${coluna.label}</label><input type="number" id="${id}" data-coluna="${coluna.id}" step="any"></div>`;
+  }
+  if (coluna.tipo_input === 'data') {
+    return `<div class="form-group"><label>${coluna.label}</label><input type="date" id="${id}" data-coluna="${coluna.id}"></div>`;
+  }
+  return `<div class="form-group"><label>${coluna.label}</label><input type="text" id="${id}" data-coluna="${coluna.id}"></div>`;
+}
+
 function abrirModalLancarItemDepla() {
   const sel = document.getElementById('lancar-depla-setor');
   sel.innerHTML = (_consolSetoresUnicos || []).map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
@@ -2454,6 +2475,22 @@ function abrirModalLancarItemDepla() {
   const btn = document.getElementById('lancar-depla-btn-confirmar');
   btn.disabled = false;
   btn.textContent = 'Lançar';
+
+  // Mesma ordem/seleção de colunas de renderConsolidadoDetalhe (grupo A,
+  // sem Nº do item nem colunas "auto") — Natureza entra fixo no meio porque
+  // não é coluna do catálogo (mesmo motivo de lá).
+  const colunasDfd = (_colunasCatalogo || []).filter(c => c.grupo === 'A' && c.slug !== 'numero_item' && c.tipo_input !== 'auto');
+  const SLUGS_ANTES_NATUREZA = ['tipo', 'subitem', 'descricao_objeto'];
+  const SLUGS_DEPOIS_NATUREZA = ['valor_estimado', 'fonte_pagadora', 'dependencia'];
+  const antes = SLUGS_ANTES_NATUREZA.map(s => colunasDfd.find(c => c.slug === s)).filter(Boolean);
+  const depois = SLUGS_DEPOIS_NATUREZA.map(s => colunasDfd.find(c => c.slug === s)).filter(Boolean);
+  const usados = new Set([...SLUGS_ANTES_NATUREZA, ...SLUGS_DEPOIS_NATUREZA]);
+  const resto = colunasDfd.filter(c => !usados.has(c.slug));
+  const campoNatureza = `<div class="form-group"><label>Natureza</label><select id="depla-campo-natureza"><option value="">—</option>${_listaNatureza.map(n => `<option value="${n.valor.replace(/"/g, '&quot;')}">${n.valor}</option>`).join('')}</select></div>`;
+
+  document.getElementById('lancar-depla-campos').innerHTML =
+    antes.map(campoFormularioDepla).join('') + campoNatureza + depois.map(campoFormularioDepla).join('') + resto.map(campoFormularioDepla).join('');
+
   document.getElementById('modal-lancar-item-depla').classList.add('open');
 }
 
@@ -2462,16 +2499,14 @@ function fecharModalLancarItemDepla() {
 }
 
 // Achado real do Alex testando, 2026-12-09: sem feedback nenhum durante o
-// POST (que passa por ~638 UPDATEs sequenciais pra zerar+reatribuir
-// numero_pac — ver routes/pac.js), o clique em "Lançar" parecia não fazer
-// nada, e ele clicou várias vezes esperando algo acontecer — cada clique é
-// uma chamada independente, então eram várias linhas em branco criadas
-// (confirmado no banco: 7 linhas em branco pro Depop em menos de 1 minuto).
-// Trava o botão assim que clica (e mostra "Lançando…") pra não dar pra
-// clicar de novo enquanto a 1ª chamada ainda não voltou. Também: se algo
-// falhar DEPOIS do popup já ter fechado, a mensagem de erro dentro do popup
-// (agora invisível) não bastava — toast() garante que o erro apareça em
-// qualquer ponto do fluxo.
+// POST, o clique em "Lançar" parecia não fazer nada, e ele clicou várias
+// vezes esperando algo acontecer (confirmado no banco: várias linhas em
+// branco criadas em menos de 1 minuto — removidas depois, pedido explícito
+// dele). Trava o botão assim que clica (e mostra "Lançando…") pra não dar
+// pra clicar de novo enquanto a 1ª chamada ainda não voltou. Também: se
+// algo falhar DEPOIS do popup já ter fechado, a mensagem de erro dentro do
+// popup (agora invisível) não bastava — toast() garante que o erro apareça
+// em qualquer ponto do fluxo.
 async function confirmarLancarItemDepla() {
   const setorId = document.getElementById('lancar-depla-setor').value;
   if (!setorId) return;
@@ -2488,12 +2523,42 @@ async function confirmarLancarItemDepla() {
     });
     const dados = await res.json();
     if (!res.ok) throw new Error(dados.error);
+
+    // Só manda os campos que o Alex efetivamente preencheu — igual à edição
+    // célula a célula de sempre, "só valida a chave que vier presente no
+    // payload" (ver validarCamposObrigatorios em routes/pac.js): campo
+    // deixado em branco aqui não trava a criação, só fica pra completar
+    // depois na tabela, mesmo comportamento de qualquer item novo.
+    const valores = {};
+    document.querySelectorAll('#lancar-depla-campos [data-coluna]').forEach(el => {
+      let v = el.value;
+      if (el.dataset.tipo === 'moeda') v = v === '' ? '' : String(_consolParseMoeda(v) ?? '');
+      if (String(v).trim() !== '') valores[el.dataset.coluna] = v;
+    });
+    const natureza = document.getElementById('depla-campo-natureza').value;
+
+    if (Object.keys(valores).length) {
+      const resValores = await fetch(`/api/pac/consolidacao/itens/${dados.id}/valores`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ valores }),
+      });
+      if (!resValores.ok) {
+        const eValores = await resValores.json().catch(() => ({}));
+        toast(`Item criado, mas houve erro salvando os campos: ${eValores.error || ''}`, 'error');
+      }
+    }
+    if (natureza) {
+      await fetch(`/api/pac/itens/${dados.id}/natureza-consolidacao`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ natureza }),
+      });
+    }
+
     fecharModalLancarItemDepla();
-    // A linha nova nasce em branco em quase todo campo — um filtro ativo de
-    // Setor/Tipo/Tipo de Contratação/Natureza (ou a aba "Cancelados"/
-    // "Aguardando observação") faz ela nunca aparecer, e o scroll abaixo não
-    // acha nada pra rolar até. Limpa tudo e garante a aba certa antes de
-    // procurar a linha.
+    // A linha nova pode ficar fora de algum filtro ativo de Setor/Tipo/Tipo
+    // de Contratação/Natureza (ou da aba "Cancelados"/"Aguardando
+    // observação") mesmo já preenchida — limpa tudo e garante a aba certa
+    // antes de procurar a linha, senão o scroll abaixo não acha nada.
     document.getElementById('consol-filtro-setor').value = '';
     document.getElementById('consol-filtro-tipo').value = '';
     document.getElementById('consol-filtro-tipo-contratacao').value = '';
@@ -2511,7 +2576,7 @@ async function confirmarLancarItemDepla() {
         row.scrollIntoView({ behavior: 'smooth', block: 'center' });
         row.classList.add('item-destaque');
         setTimeout(() => row.classList.remove('item-destaque'), 2000);
-        toast('Item lançado — preencha os campos.');
+        toast('Item lançado.');
       } else {
         toast('Item lançado, mas não encontrei a linha pra rolar até ela.', 'error');
       }
