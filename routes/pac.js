@@ -1913,6 +1913,82 @@ router.post('/api/pac/dfds/:id/gerar-consolidacao', pac, requireRotina('pac-gest
   res.json({ ok: true, total_itens: itens.length });
 });
 
+// DEPLA lança uma linha faltante DURANTE a consolidação (pedido do Alex,
+// 2026-12-09): um setor esqueceu de incluir algo e o DFD já saiu de "aberto",
+// então não dá mais pra voltar no Lançamento normal. Nasce em branco (mesmo
+// espírito do criarItem() de pac-lancamento.js — o DEPLA preenche depois,
+// célula a célula, igual qualquer linha de Consolidação já editável desde a
+// v4.71.0), mas precisa ENTRAR na numeração existente, não só ser
+// acrescentada no fim: insere logo após o último item ATIVO daquele setor
+// (mesmo critério de ordenação usado em renumerarPacFinal — s.ordem ASC,
+// numero_pac ASC dentro do setor) e desloca +1 tudo que vem depois — ex.: se
+// o DETIN terminava em 97 e o próximo setor (DEPLA) começava em 98, o item
+// novo do DETIN assume o 98 e o que era 98 passa a ser 99.
+router.post('/api/pac/dfds/:id/consolidacao/itens', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
+  const dfdId = Number(req.params.id);
+  const { setor_id } = req.body || {};
+  let { unidade_id } = req.body || {};
+  if (!setor_id) return res.status(400).json({ error: 'Setor é obrigatório.' });
+  const dfd = db.prepare(`SELECT id, titulo, status FROM dfds WHERE id = ?`).get(dfdId);
+  if (!dfd) return res.status(404).json({ error: 'DFD não encontrado' });
+  if (dfd.status !== 'em_consolidacao') {
+    return res.status(409).json({ error: 'Só é possível lançar itens assim durante a consolidação.' });
+  }
+  const setor = db.prepare(`SELECT id, nome, sigla FROM setores WHERE id = ?`).get(setor_id);
+  if (!setor) return res.status(404).json({ error: 'Setor não encontrado' });
+  const participa = db.prepare(`SELECT 1 FROM dfd_setores WHERE dfd_id = ? AND setor_id = ?`).get(dfdId, setor_id);
+  if (!participa) return res.status(400).json({ error: 'Este setor não participa deste DFD.' });
+
+  if (!unidade_id) {
+    unidade_id = db.prepare(`SELECT id FROM unidades WHERE nome = 'CeasaMinas - Unidade Contagem'`).get()?.id || null;
+  }
+
+  const itensAtivos = db.prepare(`
+    SELECT di.id, di.setor_id FROM dfd_itens di JOIN setores s ON s.id = di.setor_id
+    WHERE di.dfd_id = ? AND di.excluido_em IS NULL AND di.status_consolidacao != 'cancelado'
+    ORDER BY s.ordem ASC, CAST(di.numero_pac AS INTEGER) ASC
+  `).all(dfdId);
+  // Acha a posição de inserção: logo depois do ÚLTIMO item que esse setor já
+  // tem na lista ativa. Se o setor ainda não tem nenhum item aqui, usa
+  // setores.ordem pra achar antes de qual bloco ele deveria entrar.
+  let posicao = -1;
+  itensAtivos.forEach((it, i) => { if (it.setor_id === Number(setor_id)) posicao = i + 1; });
+  if (posicao === -1) {
+    const ordemSetor = db.prepare(`SELECT ordem FROM setores WHERE id = ?`).get(setor_id)?.ordem ?? 0;
+    const ordemPorSetor = new Map(db.prepare(`SELECT id, ordem FROM setores`).all().map(s => [s.id, s.ordem]));
+    const idx = itensAtivos.findIndex(it => (ordemPorSetor.get(it.setor_id) ?? 0) > ordemSetor);
+    posicao = idx === -1 ? itensAtivos.length : idx;
+  }
+
+  // Zera numero_pac ANTES de reatribuir (mesma técnica de renumerarPacFinal/
+  // gerar-consolidacao) — sem isso o UPDATE sequencial colide com o índice
+  // único (dfd_id, setor_id, numero_pac).
+  db.prepare(`
+    UPDATE dfd_itens SET numero_pac = NULL
+    WHERE dfd_id = ? AND excluido_em IS NULL AND status_consolidacao != 'cancelado'
+  `).run(dfdId);
+
+  const max = db.prepare(`SELECT COALESCE(MAX(numero_item), 0) AS m FROM dfd_itens WHERE dfd_id = ? AND setor_id = ?`).get(dfdId, setor_id).m;
+  const numeroItem = max + 1;
+  const idPac = crypto.randomUUID();
+  const codigoPac = gerarCodigoPac(setor, numeroItem);
+  const info = db.prepare(`
+    INSERT INTO dfd_itens (dfd_id, setor_id, numero_item, criado_por, id_pac, codigo_pac, unidade_id, status_consolidacao, lancado_depla)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'em_analise', 1)
+  `).run(dfdId, setor_id, numeroItem, req.user.user_id, idPac, codigoPac, unidade_id);
+  const itemId = info.lastInsertRowid;
+
+  const upd = db.prepare(`UPDATE dfd_itens SET numero_pac = ? WHERE id = ?`);
+  let n = 1;
+  itensAtivos.slice(0, posicao).forEach(it => upd.run(String(n++), it.id));
+  upd.run(String(n++), itemId);
+  itensAtivos.slice(posicao).forEach(it => upd.run(String(n++), it.id));
+
+  registrarLog(req, 'PAC', 'LANCOU_ITEM_DEPLA_CONSOLIDACAO',
+    `Lançou o item ${codigoPac} pro setor "${setor.nome}" direto na Consolidação do DFD "${dfd.titulo}" #${dfd.id}`);
+  res.status(201).json({ id: itemId, numero_item: numeroItem, codigo_pac: codigoPac });
+});
+
 router.get('/api/pac/dfds/:id/consolidado', pac, requireRotina('pac-gestao', 'ver'), (req, res) => {
   const dfd = db.prepare(`SELECT id FROM dfds WHERE id = ?`).get(req.params.id);
   if (!dfd) return res.status(404).json({ error: 'DFD não encontrado' });
