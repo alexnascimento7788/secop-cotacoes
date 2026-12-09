@@ -7,6 +7,7 @@
   --verde-l:    #1e7a3e;
   --amarelo:    #F9A800;
   --vermelho:   #c0392b;
+  --roxo:       #7B2CBF;
   --azul:       #1A6B35;
   --sidebar:    220px;
 
@@ -311,6 +312,7 @@ button { cursor: pointer; }
 .btn-primary   { background: var(--verde); color: #fff; }
 .btn-secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--cinza-b); }
 .btn-danger    { background: var(--vermelho); color: #fff; }
+.btn-roxo      { background: var(--roxo); color: #fff; }
 .btn-warning   { background: var(--amarelo); color: #333; }
 .btn-outline {
   background: transparent;
