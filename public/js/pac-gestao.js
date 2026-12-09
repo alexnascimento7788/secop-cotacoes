@@ -2469,14 +2469,29 @@ async function confirmarLancarItemDepla() {
     const dados = await res.json();
     if (!res.ok) throw new Error(dados.error);
     fecharModalLancarItemDepla();
+    // A linha nova nasce em branco em quase todo campo — um filtro ativo de
+    // Setor/Tipo/Tipo de Contratação/Natureza (ou a aba "Cancelados"/
+    // "Aguardando observação") faz ela nunca aparecer, e o scroll abaixo não
+    // acha nada pra rolar até (achado real do Alex, 2026-12-09: "informo o
+    // setor, o popup fecha, e a tela fica parada" — a linha tinha nascido,
+    // só que escondida pelo filtro que já estava em tela). Limpa tudo e
+    // garante a aba certa antes de procurar a linha.
+    document.getElementById('consol-filtro-setor').value = '';
+    document.getElementById('consol-filtro-tipo').value = '';
+    document.getElementById('consol-filtro-tipo-contratacao').value = '';
+    document.getElementById('consol-filtro-natureza').value = '';
+    document.getElementById('consol-filtro-objeto').value = '';
+    mudarConsolSubtab('ativos');
     await renderConsolidadoDetalhe();
     const row = document.querySelector(`tr[data-item-id="${dados.id}"]`);
     if (row) {
       row.scrollIntoView({ behavior: 'smooth', block: 'center' });
       row.classList.add('item-destaque');
       setTimeout(() => row.classList.remove('item-destaque'), 2000);
+      toast('Item lançado — preencha os campos.');
+    } else {
+      toast('Item lançado, mas não encontrei a linha pra rolar até ela.', 'error');
     }
-    toast('Item lançado — preencha os campos.');
   } catch (e) {
     document.getElementById('lancar-depla-msg').textContent = e.message;
   }
