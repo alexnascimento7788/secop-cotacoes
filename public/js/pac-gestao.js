@@ -2451,6 +2451,9 @@ function abrirModalLancarItemDepla() {
   const sel = document.getElementById('lancar-depla-setor');
   sel.innerHTML = (_consolSetoresUnicos || []).map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
   document.getElementById('lancar-depla-msg').textContent = '';
+  const btn = document.getElementById('lancar-depla-btn-confirmar');
+  btn.disabled = false;
+  btn.textContent = 'Lançar';
   document.getElementById('modal-lancar-item-depla').classList.add('open');
 }
 
@@ -2458,9 +2461,26 @@ function fecharModalLancarItemDepla() {
   document.getElementById('modal-lancar-item-depla').classList.remove('open');
 }
 
+// Achado real do Alex testando, 2026-12-09: sem feedback nenhum durante o
+// POST (que passa por ~638 UPDATEs sequenciais pra zerar+reatribuir
+// numero_pac — ver routes/pac.js), o clique em "Lançar" parecia não fazer
+// nada, e ele clicou várias vezes esperando algo acontecer — cada clique é
+// uma chamada independente, então eram várias linhas em branco criadas
+// (confirmado no banco: 7 linhas em branco pro Depop em menos de 1 minuto).
+// Trava o botão assim que clica (e mostra "Lançando…") pra não dar pra
+// clicar de novo enquanto a 1ª chamada ainda não voltou. Também: se algo
+// falhar DEPOIS do popup já ter fechado, a mensagem de erro dentro do popup
+// (agora invisível) não bastava — toast() garante que o erro apareça em
+// qualquer ponto do fluxo.
 async function confirmarLancarItemDepla() {
   const setorId = document.getElementById('lancar-depla-setor').value;
   if (!setorId) return;
+  const btn = document.getElementById('lancar-depla-btn-confirmar');
+  const msgEl = document.getElementById('lancar-depla-msg');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = 'Lançando…';
+  msgEl.textContent = '';
   try {
     const res = await fetch(`/api/pac/dfds/${_consolDfdId}/consolidacao/itens`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2472,10 +2492,8 @@ async function confirmarLancarItemDepla() {
     // A linha nova nasce em branco em quase todo campo — um filtro ativo de
     // Setor/Tipo/Tipo de Contratação/Natureza (ou a aba "Cancelados"/
     // "Aguardando observação") faz ela nunca aparecer, e o scroll abaixo não
-    // acha nada pra rolar até (achado real do Alex, 2026-12-09: "informo o
-    // setor, o popup fecha, e a tela fica parada" — a linha tinha nascido,
-    // só que escondida pelo filtro que já estava em tela). Limpa tudo e
-    // garante a aba certa antes de procurar a linha.
+    // acha nada pra rolar até. Limpa tudo e garante a aba certa antes de
+    // procurar a linha.
     document.getElementById('consol-filtro-setor').value = '';
     document.getElementById('consol-filtro-tipo').value = '';
     document.getElementById('consol-filtro-tipo-contratacao').value = '';
@@ -2483,17 +2501,27 @@ async function confirmarLancarItemDepla() {
     document.getElementById('consol-filtro-objeto').value = '';
     mudarConsolSubtab('ativos');
     await renderConsolidadoDetalhe();
-    const row = document.querySelector(`tr[data-item-id="${dados.id}"]`);
-    if (row) {
-      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      row.classList.add('item-destaque');
-      setTimeout(() => row.classList.remove('item-destaque'), 2000);
-      toast('Item lançado — preencha os campos.');
-    } else {
-      toast('Item lançado, mas não encontrei a linha pra rolar até ela.', 'error');
-    }
+    // requestAnimationFrame (x2) garante que o navegador já terminou o
+    // layout/pintura da tabela nova antes de calcular o scroll — sem isso,
+    // scrollIntoView rodando na mesma microtask do innerHTML às vezes mede
+    // a posição antiga e não rola nada.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const row = document.querySelector(`tr[data-item-id="${dados.id}"]`);
+      if (row) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        row.classList.add('item-destaque');
+        setTimeout(() => row.classList.remove('item-destaque'), 2000);
+        toast('Item lançado — preencha os campos.');
+      } else {
+        toast('Item lançado, mas não encontrei a linha pra rolar até ela.', 'error');
+      }
+    }));
   } catch (e) {
-    document.getElementById('lancar-depla-msg').textContent = e.message;
+    msgEl.textContent = e.message;
+    toast('Erro: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Lançar';
   }
 }
 
