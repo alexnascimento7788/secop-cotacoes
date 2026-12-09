@@ -1915,13 +1915,14 @@ async function renderConsolidadoDetalhe() {
         ${pendentes === 0
           ? `<button class="btn btn-primary btn-xs" style="margin-left:10px;" onclick="finalizarConsolidacaoSetor(${setorAtual})">DFD Finalizado</button>`
           : `<span class="text-muted" style="font-weight:400;margin-left:10px;font-size:11.5px;">${pendentes} item(ns) pendente(s)</span>`}
+        ${editavelConsol ? `<button class="btn btn-secondary btn-xs" style="margin-left:10px;" onclick="lancarItemDeplaConsolidacao(${setorAtual})" title="O setor esqueceu de lançar algo? Cria uma linha em branco pra você preencher.">+ Lançar item</button>` : ''}
       </td></tr>`);
     }
     const v = item.valores || {};
     _itensPorId[item.id] = item;
     const travaDeOutro = item.trava && item.id !== _consolLockAtual;
     linhas.push(`<tr class="consol-linha st-${item.status_consolidacao}" data-item-id="${item.id}">
-      <td><strong>${item.numero_pac ?? '—'}</strong>${travaDeOutro ? ` <span class="badge badge-fechado" style="font-size:10px;" title="Em edição por ${item.trava.nome || 'outro usuário'}">🔒 ${item.trava.nome || 'outro usuário'}</span>` : ''}</td>
+      <td><strong>${item.numero_pac ?? '—'}</strong>${item.lancado_depla ? ` <span class="badge badge-consolidado" style="font-size:9px;" title="Lançado pelo DEPLA direto na Consolidação">DEPLA</span>` : ''}${travaDeOutro ? ` <span class="badge badge-fechado" style="font-size:10px;" title="Em edição por ${item.trava.nome || 'outro usuário'}">🔒 ${item.trava.nome || 'outro usuário'}</span>` : ''}</td>
       ${exibirCodigo ? `<td>${item.codigo_pac || '—'}</td>` : ''}
       ${colAntesNatureza.map(c => celulaColuna(item, v, c)).join('')}
       <td>
@@ -2430,6 +2431,25 @@ async function salvarNaturezaConsolidacao(itemId, valor) {
     // em caso de erro (409 por trava de outro analista), devolve o valor real.
     renderConsolidadoDetalhe();
   } catch { toast('Erro ao salvar natureza', 'error'); }
+}
+
+// Pedido do Alex, 2026-12-09: setor esqueceu de lançar algo e o DFD já saiu
+// de "aberto" — o DEPLA lança a linha faltante direto na seção daquele setor
+// na Consolidação. Nasce em branco (preenche depois célula a célula, igual
+// qualquer linha já editável aqui) e entra na posição certa da numeração
+// (servidor desloca o resto — ver POST .../consolidacao/itens em routes/pac.js).
+async function lancarItemDeplaConsolidacao(setorId) {
+  try {
+    const res = await fetch(`/api/pac/dfds/${_consolDfdId}/consolidacao/itens`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ setor_id: setorId }),
+    });
+    if (!res.ok) { const e = await res.json(); throw new Error(e.error); }
+    await renderConsolidadoDetalhe();
+    toast('Item lançado — preencha os campos.');
+  } catch (e) {
+    toast('Erro: ' + e.message, 'error');
+  }
 }
 
 async function finalizarConsolidacaoSetor(setorId) {

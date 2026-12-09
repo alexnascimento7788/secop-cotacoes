@@ -852,7 +852,7 @@ async function renderItens() {
             <button class="btn btn-danger btn-xs" style="margin-top:4px;" onclick="aprovarItemSubgestor(${item.id}, false)">Rejeitar</button>
           ` : ''}
         </div>` : ''}</td>
-      <td data-label="Lançado por"${tituloLancadoPor}>${item.criado_por_nome || '—'}</td>
+      <td data-label="Lançado por"${tituloLancadoPor}>${item.criado_por_nome || '—'}${item.lancado_depla ? ` <span class="badge badge-consolidado" style="font-size:9px;" title="Lançado pelo DEPLA direto na Consolidação, não por alguém do setor">DEPLA</span>` : ''}</td>
       <td class="dfd-col-fixa-1" data-label="ID PAC"${tituloLancadoPor}>${item.codigo_pac || '—'}</td>
       <td class="dfd-col-fixa-2" data-label="Nº PAC"${tituloLancadoPor}>${item.numero_pac || '—'}</td>
       ${colunasPrincipais.map(c => renderCelula(item, c, -1, liberado, itemEstranho)).join('')}

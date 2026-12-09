@@ -1117,6 +1117,12 @@ function setupDb() {
   // routes/pac.js) — DEPLA preenche em Consolidação, mesmo espírito de
   // observacao_consolidacao acima (nunca aparece pro setor em Lançamento).
   try { _db.exec(`ALTER TABLE dfd_itens ADD COLUMN natureza_consolidacao TEXT`); } catch {}
+  // Pedido do Alex, 2026-12-09: setor esquece de lançar algum item e o DFD já
+  // saiu de "aberto" — o DEPLA lança a linha faltante direto na Consolidação
+  // (ver POST /api/pac/dfds/:id/consolidacao/itens, routes/pac.js). Essa flag
+  // só marca a origem da linha pra exibir o selo "DEPLA" em Consolidação e em
+  // Lançamento — não afeta nenhuma regra de numeração/permissão por si só.
+  try { _db.exec(`ALTER TABLE dfd_itens ADD COLUMN lancado_depla INTEGER NOT NULL DEFAULT 0`); } catch {}
   // Mensageria "viva" dos pedidos de edição — pedido do Alex, 2026-09-08:
   // "acionou a gestão o menu flutuante já aparece [...] aprovando o gestor
   // do setor tem o indicador em número [...] ele lê e aí aquele número
