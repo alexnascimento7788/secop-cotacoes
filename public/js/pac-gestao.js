@@ -1639,6 +1639,9 @@ let _consolSubtabAtual = 'ativos';
 // aplicados) — a exportação Excel usa exatamente isso, pra bater com o que
 // o Alex está vendo no momento de exportar.
 let _consolAtivosVisiveis = [];
+// Setores (id, nome) que aparecem neste DFD — populado a cada render do
+// detalhe, reusado pelo <select> do popup "Lançar item (DEPLA)".
+let _consolSetoresUnicos = [];
 
 // ── Trava de concorrência POR LINHA na Consolidação (pedido do Alex,
 // 2026-11-26) — mesmo padrão ping/TTL de processo_lock/validacao_lock
@@ -1815,10 +1818,12 @@ async function renderConsolidadoDetalhe() {
   // Filtro por setor — populado com os setores que realmente têm item aqui.
   const setorSel = document.getElementById('consol-filtro-setor');
   const setoresUnicos = [...new Map(_consolDados.itens.map(i => [i.setor_id, i.setor_nome])).entries()];
+  _consolSetoresUnicos = setoresUnicos;
   if (!setorSel.dataset.montado) {
     setorSel.innerHTML = `<option value="">Todos</option>` + setoresUnicos.map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
     setorSel.dataset.montado = '1';
   }
+  document.getElementById('consol-btn-lancar-depla').style.display = editavelConsol ? '' : 'none';
   const filtroSetor = setorSel.value;
   const exibirCodigo = document.getElementById('consol-exibir-codigo').checked;
 
@@ -1915,7 +1920,6 @@ async function renderConsolidadoDetalhe() {
         ${pendentes === 0
           ? `<button class="btn btn-primary btn-xs" style="margin-left:10px;" onclick="finalizarConsolidacaoSetor(${setorAtual})">DFD Finalizado</button>`
           : `<span class="text-muted" style="font-weight:400;margin-left:10px;font-size:11.5px;">${pendentes} item(ns) pendente(s)</span>`}
-        ${editavelConsol ? `<button class="btn btn-secondary btn-xs" style="margin-left:10px;" onclick="lancarItemDeplaConsolidacao(${setorAtual})" title="O setor esqueceu de lançar algo? Cria uma linha em branco pra você preencher.">+ Lançar item</button>` : ''}
       </td></tr>`);
     }
     const v = item.valores || {};
@@ -2434,21 +2438,47 @@ async function salvarNaturezaConsolidacao(itemId, valor) {
 }
 
 // Pedido do Alex, 2026-12-09: setor esqueceu de lançar algo e o DFD já saiu
-// de "aberto" — o DEPLA lança a linha faltante direto na seção daquele setor
-// na Consolidação. Nasce em branco (preenche depois célula a célula, igual
-// qualquer linha já editável aqui) e entra na posição certa da numeração
-// (servidor desloca o resto — ver POST .../consolidacao/itens em routes/pac.js).
-async function lancarItemDeplaConsolidacao(setorId) {
+// de "aberto" — o DEPLA lança a linha faltante direto na Consolidação. 1ª
+// versão tinha um botão por setor e criava a linha direto na tabela sem
+// levar o usuário até ela ("a página nem corre para a nova linha"); agora é
+// um botão único (ao lado dos filtros), popup escolhe o setor, e depois de
+// criada a linha a tela rola e pisca até ela — mesmo padrão de
+// irParaItemPac() em pac-lancamento.js. A linha nasce em branco (preenche
+// depois célula a célula, igual qualquer linha já editável aqui) e entra na
+// posição certa da numeração (servidor desloca o resto — ver POST
+// .../consolidacao/itens em routes/pac.js).
+function abrirModalLancarItemDepla() {
+  const sel = document.getElementById('lancar-depla-setor');
+  sel.innerHTML = (_consolSetoresUnicos || []).map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
+  document.getElementById('lancar-depla-msg').textContent = '';
+  document.getElementById('modal-lancar-item-depla').classList.add('open');
+}
+
+function fecharModalLancarItemDepla() {
+  document.getElementById('modal-lancar-item-depla').classList.remove('open');
+}
+
+async function confirmarLancarItemDepla() {
+  const setorId = document.getElementById('lancar-depla-setor').value;
+  if (!setorId) return;
   try {
     const res = await fetch(`/api/pac/dfds/${_consolDfdId}/consolidacao/itens`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ setor_id: setorId }),
     });
-    if (!res.ok) { const e = await res.json(); throw new Error(e.error); }
+    const dados = await res.json();
+    if (!res.ok) throw new Error(dados.error);
+    fecharModalLancarItemDepla();
     await renderConsolidadoDetalhe();
+    const row = document.querySelector(`tr[data-item-id="${dados.id}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      row.classList.add('item-destaque');
+      setTimeout(() => row.classList.remove('item-destaque'), 2000);
+    }
     toast('Item lançado — preencha os campos.');
   } catch (e) {
-    toast('Erro: ' + e.message, 'error');
+    document.getElementById('lancar-depla-msg').textContent = e.message;
   }
 }
 

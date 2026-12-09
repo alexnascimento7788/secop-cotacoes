@@ -428,6 +428,10 @@
               <div class="form-group"><label>Natureza</label><select id="consol-filtro-natureza" onchange="renderConsolidadoDetalhe()"><option value="">Todos</option></select></div>
               <div class="form-group" style="min-width:auto;">
                 <label style="visibility:hidden;">.</label>
+                <button type="button" class="btn btn-roxo" id="consol-btn-lancar-depla" style="display:none;" onclick="abrirModalLancarItemDepla()" title="O setor esqueceu de lançar algum item? Cria a linha direto na Consolidação.">+ Lançar item (DEPLA)</button>
+              </div>
+              <div class="form-group" style="min-width:auto;">
+                <label style="visibility:hidden;">.</label>
                 <label style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;">
                   <input type="checkbox" id="consol-exibir-codigo" onchange="renderConsolidadoDetalhe()" style="width:auto;"> Exibir código
                 </label>
@@ -957,6 +961,26 @@
     <div id="mcl-campos"></div>
     <div style="text-align:right;margin-top:8px;">
       <button type="button" class="btn btn-secondary" onclick="fecharContratoLeitura()">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Lançar item direto na Consolidação, em nome do DEPLA (pedido do Alex,
+     2026-12-09: botão único aqui no topo em vez de um por setor — escolhe o
+     setor no popup, cria a linha em branco já na posição certa da numeração,
+     e leva direto pra ela em vez de deixar o usuário catando na tabela). -->
+<div class="modal-overlay" id="modal-lancar-item-depla">
+  <div class="modal-box" style="max-width:380px;">
+    <h3>Lançar item (DEPLA)</h3>
+    <p class="text-muted" style="margin:-8px 0 14px;font-size:12.5px;">O setor esqueceu de lançar algum item? Escolha o setor — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.</p>
+    <div class="form-group">
+      <label>Setor</label>
+      <select id="lancar-depla-setor"></select>
+    </div>
+    <div id="lancar-depla-msg" style="font-size:12.5px;font-weight:600;color:#c0392b;min-height:16px;"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+      <button type="button" class="btn btn-secondary" onclick="fecharModalLancarItemDepla()">Cancelar</button>
+      <button type="button" class="btn btn-roxo" onclick="confirmarLancarItemDepla()">Lançar</button>
     </div>
   </div>
 </div>
