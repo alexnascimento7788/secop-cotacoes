@@ -56,6 +56,13 @@
     .pac-grids { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
     @media (max-width: 900px) { .pac-grids { grid-template-columns: 1fr; } }
 
+    /* Popup "Lançamento DEPLA" (v4.73.1) — 2 colunas pra não virar uma rolagem
+       infinita de campo único; texto longo (Especificação/Justificativa) e o
+       badge de Contrato ocupam a largura toda pra não espremer. */
+    .depla-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; margin-top: 14px; }
+    @media (max-width: 640px) { .depla-form-grid { grid-template-columns: 1fr; } }
+    .depla-form-grid .campo-full { grid-column: 1 / -1; }
+
     /* ── Orçamento (pedido do Alex, 2026-09-24) ──────────────────────────────
        "uma tela elegante e não somente um quadro" — cards em vez de tabela
        crua na lista; grid de 2 colunas com input de valor inline no detalhe,
@@ -966,27 +973,28 @@
 </div>
 
 <!-- Lançar item direto na Consolidação, em nome do DEPLA (pedido do Alex,
-     2026-12-09: botão único aqui no topo em vez de um por setor — escolhe o
-     setor e já preenche os campos do item aqui mesmo no popup ("quando digo
-     popup, é uma página para este lançamento específico, não a última linha
-     do setor" — 2ª rodada de pedido, a 1ª versão só criava a linha em
-     branco pra editar depois na tabela). A linha entra na posição certa da
-     numeração, marcada como lançada pelo DEPLA, e a tela rola/pisca até ela
-     já com os dados preenchidos. -->
+     2026-12-09, 3ª rodada: "precisa ser fidedigno ao lançamento original" —
+     os campos reaproveitam as MESMAS funções de célula editável/badge de
+     contrato/rateio de fonte pagadora que a tabela de Consolidação já usa
+     (campoConsolEditavelInner/campoNaturezaInner/badgeContratoInner em
+     pac-gestao.js), só que soltos como campo de formulário em vez de <td>.
+     2 passos: escolhe o Setor → cria a linha em branco → mostra todos os
+     campos do item pra preencher ali mesmo (cada um salva sozinho, igual na
+     tabela) → "Concluir" fecha e rola/pisca até a linha já preenchida. -->
 <div class="modal-overlay" id="modal-lancar-item-depla">
-  <div class="modal-box" style="max-width:480px;max-height:88vh;display:flex;flex-direction:column;">
-    <h3 style="flex-shrink:0;">Lançar item (DEPLA)</h3>
-    <p class="text-muted" style="margin:-8px 0 14px;font-size:12.5px;flex-shrink:0;">O setor esqueceu de lançar algum item? Escolha o setor, preencha o que já souber (o resto pode ser completado depois na tabela) — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.</p>
-    <div style="overflow-y:auto;flex:1 1 auto;">
-      <div class="form-group">
+  <div class="modal-box" style="max-width:720px;max-height:88vh;display:flex;flex-direction:column;border-top:4px solid var(--roxo);">
+    <h3 style="flex-shrink:0;font-size:18px;">Lançamento DEPLA</h3>
+    <p class="text-muted" id="lancar-depla-intro" style="margin:-8px 0 14px;font-size:12.5px;flex-shrink:0;">O setor esqueceu de lançar algum item? Escolha o setor — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.</p>
+    <div style="overflow-y:auto;flex:1 1 auto;padding-right:14px;margin-right:-14px;">
+      <div id="lancar-depla-passo-setor" class="form-group" style="max-width:320px;">
         <label>Setor</label>
         <select id="lancar-depla-setor"></select>
       </div>
-      <div id="lancar-depla-campos"></div>
+      <div id="lancar-depla-campos" class="depla-form-grid"></div>
     </div>
     <div id="lancar-depla-msg" style="font-size:12.5px;font-weight:600;color:#c0392b;min-height:16px;flex-shrink:0;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-shrink:0;">
-      <button type="button" class="btn btn-secondary" onclick="fecharModalLancarItemDepla()">Cancelar</button>
+      <button type="button" class="btn btn-secondary" id="lancar-depla-btn-cancelar" onclick="fecharModalLancarItemDepla()">Cancelar</button>
       <button type="button" class="btn btn-roxo" id="lancar-depla-btn-confirmar" onclick="confirmarLancarItemDepla()">Lançar</button>
     </div>
   </div>
