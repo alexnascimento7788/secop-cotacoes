@@ -799,7 +799,10 @@ const ICONE_CONTRATO_NAO_INFORMADO = `<svg width="16" height="16" viewBox="0 0 2
 // precisar de uma nova requisição, venha o clique de onde vier.
 const _itensPorId = {};
 
-function celulaContratoLeitura(item, colunasContrato, todasColunas, idParaClique) {
+// Extraído do badge em si (sem o <td>) pra reaproveitar tal e qual no popup
+// "Lançar item (DEPLA)" — mesmo botão, mesmo estado, só muda o que embrulha
+// em volta (célula de tabela vs. campo de formulário).
+function badgeContratoInner(item, todasColunas, idParaClique) {
   _itensPorId[idParaClique] = item;
   const possuiCol = todasColunas.find(c => c.slug === 'possui_contrato');
   const v = possuiCol ? item.valores[possuiCol.id] : null;
@@ -810,7 +813,11 @@ function celulaContratoLeitura(item, colunasContrato, todasColunas, idParaClique
     nao_informado: { icone: ICONE_CONTRATO_NAO_INFORMADO, texto: 'Não informado', titulo: 'Dado histórico importado sem essa informação na planilha original' },
     pendente: { icone: ICONE_CONTRATO_PENDENTE, texto: 'Pendente', titulo: 'O setor ainda não informou se este item tem contrato' },
   }[estado];
-  return `<td style="text-align:center;"><button type="button" class="badge-contrato ${estado}" title="${cfg.titulo}" onclick="abrirContratoLeitura(${idParaClique})">${cfg.icone} ${cfg.texto}</button></td>`;
+  return `<button type="button" class="badge-contrato ${estado}" title="${cfg.titulo}" onclick="abrirContratoLeitura(${idParaClique})">${cfg.icone} ${cfg.texto}</button>`;
+}
+
+function celulaContratoLeitura(item, colunasContrato, todasColunas, idParaClique) {
+  return `<td style="text-align:center;">${badgeContratoInner(item, todasColunas, idParaClique)}</td>`;
 }
 
 // Popup só-leitura dos dados de contrato (Nº/Razão Social/Vencimento/Será
@@ -1929,12 +1936,7 @@ async function renderConsolidadoDetalhe() {
       <td><strong>${item.numero_pac ?? '—'}</strong>${item.lancado_depla ? ` <span class="badge badge-consolidado" style="font-size:9px;" title="Lançado pelo DEPLA direto na Consolidação">DEPLA</span>` : ''}${travaDeOutro ? ` <span class="badge badge-fechado" style="font-size:10px;" title="Em edição por ${item.trava.nome || 'outro usuário'}">🔒 ${item.trava.nome || 'outro usuário'}</span>` : ''}</td>
       ${exibirCodigo ? `<td>${item.codigo_pac || '—'}</td>` : ''}
       ${colAntesNatureza.map(c => celulaColuna(item, v, c)).join('')}
-      <td>
-        <select class="consol-natureza-select" onchange="salvarNaturezaConsolidacao(${item.id}, this.value)">
-          <option value=""${!item.natureza_consolidacao ? ' selected' : ''}>—</option>
-          ${_listaNatureza.map(n => `<option value="${n.valor.replace(/"/g, '&quot;')}"${item.natureza_consolidacao === n.valor ? ' selected' : ''}>${n.valor}</option>`).join('')}
-        </select>
-      </td>
+      <td>${campoNaturezaInner(item)}</td>
       ${colDepoisNatureza.map(c => celulaColuna(item, v, c)).join('')}${colResto.map(c => celulaColuna(item, v, c)).join('')}
       ${temContrato ? celulaContratoLeitura(item, colunasContrato, todasColunas, item.id) : ''}
       <td><input type="text" class="consol-obs-input" value="${(item.observacao_consolidacao || '').replace(/"/g, '&quot;')}" placeholder="—" onblur="salvarObservacaoConsolidacao(${item.id}, this.value)" /></td>
@@ -2191,10 +2193,16 @@ function _consolParseMoeda(s) {
   return isNaN(v) ? null : v;
 }
 
-function renderCelulaConsolEditavel(item, coluna) {
+// Extraído pra reaproveitar byte a byte (mesmos atributos/handlers/endpoints
+// de salvamento) no popup "Lançar item (DEPLA)" — só a largura muda entre
+// célula de tabela (`form` falso, largura fixa pequena) e campo de
+// formulário (`form` true, 100% da coluna do popup). Pedido do Alex,
+// 2026-12-09: "precisa ser fidedigno ao lançamento original" — nada de
+// inventar um 2º jeito de editar os mesmos campos.
+function campoConsolEditavelInner(item, coluna, form) {
   const valor = (item.valores || {})[coluna.id];
   const attrs = `data-item="${item.id}" data-coluna="${coluna.id}" data-tipo="${coluna.tipo_input}" class="filtro-moderno"`;
-  if (coluna.tipo_input === 'auto') return `<td>${valor ?? ''}</td>`;
+  if (coluna.tipo_input === 'auto') return `${valor ?? ''}`;
   // Fonte pagadora já rateada (JSON): o <select> simples fica escondido (ia
   // sobrescrever o rateio inteiro por um valor único sem querer), mas o
   // botão "⚖" abre o MESMO modal de rateio, pré-carregado com os percentuais
@@ -2204,7 +2212,7 @@ function renderCelulaConsolEditavel(item, coluna) {
   // antes só dava pra ver o texto, sem botão de editar.
   if (coluna.slug === 'fonte_pagadora' && parseRateioFonte(valor)) {
     const btnRateio = `<button type="button" class="btn btn-secondary btn-xs" style="padding:2px 7px;flex-shrink:0;" onclick="abrirModalRateioFonteConsol(${item.id},${coluna.id})" title="Corrigir o rateio (percentuais) entre as fontes pagadoras">⚖</button>`;
-    return `<td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:12.5px;">${textoRateioFonte(valor)}</span>${btnRateio}</div></td>`;
+    return `<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:12.5px;">${textoRateioFonte(valor)}</span>${btnRateio}</div>`;
   }
   if (coluna.tipo_input === 'select') {
     const opcoes = (_listasCacheConsol[coluna.lista] || []).map(o =>
@@ -2213,23 +2221,30 @@ function renderCelulaConsolEditavel(item, coluna) {
     // 2+ fontes por percentual — pedido do Alex, 2026-09-17.
     if (coluna.slug === 'fonte_pagadora') {
       const btnRateio = `<button type="button" class="btn btn-secondary btn-xs" style="padding:2px 7px;flex-shrink:0;" onclick="abrirModalRateioFonteConsol(${item.id},${coluna.id})" title="Ratear entre mais de uma fonte pagadora">⚖</button>`;
-      return `<td><div style="display:flex;align-items:center;gap:6px;"><select ${attrs} style="width:85px;flex-shrink:0;" onchange="salvarCampoConsolidacao(this)"><option value="">—</option>${opcoes}</select>${btnRateio}</div></td>`;
+      return `<div style="display:flex;align-items:center;gap:6px;"><select ${attrs} style="${form ? 'flex:1;' : 'width:85px;flex-shrink:0;'}" onchange="salvarCampoConsolidacao(this)"><option value="">—</option>${opcoes}</select>${btnRateio}</div>`;
     }
-    return `<td><select ${attrs} style="min-width:110px;" onchange="salvarCampoConsolidacao(this)"><option value="">—</option>${opcoes}</select></td>`;
+    return `<select ${attrs} style="${form ? 'width:100%;' : 'min-width:110px;'}" onchange="salvarCampoConsolidacao(this)"><option value="">—</option>${opcoes}</select>`;
   }
   if (coluna.tipo_input === 'textarea') {
-    return `<td><textarea ${attrs} rows="1" style="min-width:180px;" readonly onclick="abrirCampoExpandido(this,'${coluna.label.replace(/'/g, "\\'")}')" onblur="salvarCampoConsolidacao(this)">${valor || ''}</textarea></td>`;
+    // No popup tem espaço de sobra — edita direto, sem precisar do atalho
+    // de expandir num modal à parte que a célula estreita da tabela exige.
+    if (form) return `<textarea ${attrs} rows="2" style="width:100%;" onblur="salvarCampoConsolidacao(this)">${valor || ''}</textarea>`;
+    return `<textarea ${attrs} rows="1" style="min-width:180px;" readonly onclick="abrirCampoExpandido(this,'${coluna.label.replace(/'/g, "\\'")}')" onblur="salvarCampoConsolidacao(this)">${valor || ''}</textarea>`;
   }
   if (coluna.tipo_input === 'moeda') {
-    return `<td><input type="text" ${attrs} value="${valor != null ? _consolFmtMoeda(valor) : ''}" style="width:100px;text-align:right;" onblur="salvarCampoConsolidacao(this)" /></td>`;
+    return `<input type="text" ${attrs} value="${valor != null ? _consolFmtMoeda(valor) : ''}" style="${form ? 'width:100%;' : 'width:100px;'}text-align:right;" onblur="salvarCampoConsolidacao(this)" />`;
   }
   if (coluna.tipo_input === 'numero') {
-    return `<td><input type="number" ${attrs} value="${valor ?? ''}" step="any" style="width:80px;" onblur="salvarCampoConsolidacao(this)" /></td>`;
+    return `<input type="number" ${attrs} value="${valor ?? ''}" step="any" style="${form ? 'width:100%;' : 'width:80px;'}" onblur="salvarCampoConsolidacao(this)" />`;
   }
   if (coluna.tipo_input === 'data') {
-    return `<td><input type="date" ${attrs} value="${valor || ''}" style="width:135px;" onchange="salvarCampoConsolidacao(this)" /></td>`;
+    return `<input type="date" ${attrs} value="${valor || ''}" style="${form ? 'width:100%;' : 'width:135px;'}" onchange="salvarCampoConsolidacao(this)" />`;
   }
-  return `<td><input type="text" ${attrs} value="${valor || ''}" style="min-width:120px;" onblur="salvarCampoConsolidacao(this)" /></td>`;
+  return `<input type="text" ${attrs} value="${valor || ''}" style="${form ? 'width:100%;' : 'min-width:120px;'}" onblur="salvarCampoConsolidacao(this)" />`;
+}
+
+function renderCelulaConsolEditavel(item, coluna) {
+  return `<td>${campoConsolEditavelInner(item, coluna, false)}</td>`;
 }
 
 async function salvarCampoConsolidacao(el) {
@@ -2375,6 +2390,15 @@ let _listaNatureza = [];
   } catch { _listaNatureza = []; }
 })();
 
+// Extraído do <select> em si pra reaproveitar tal e qual no popup "Lançar
+// item (DEPLA)" — mesmo <select>, mesmo handler de salvamento.
+function campoNaturezaInner(item) {
+  return `<select class="consol-natureza-select" onchange="salvarNaturezaConsolidacao(${item.id}, this.value)">
+    <option value=""${!item.natureza_consolidacao ? ' selected' : ''}>—</option>
+    ${_listaNatureza.map(n => `<option value="${n.valor.replace(/"/g, '&quot;')}"${item.natureza_consolidacao === n.valor ? ' selected' : ''}>${n.valor}</option>`).join('')}
+  </select>`;
+}
+
 async function alterarStatusConsolidacao(itemId, status) {
   try {
     const res = await fetch(`/api/pac/itens/${itemId}/consolidacao`, {
@@ -2437,48 +2461,17 @@ async function salvarNaturezaConsolidacao(itemId, valor) {
   } catch { toast('Erro ao salvar natureza', 'error'); }
 }
 
-// Pedido do Alex, 2026-12-09, 2ª rodada: "quando digo popup, é uma página
-// para este lançamento específico" — a 1ª versão só escolhia o Setor e
-// criava a linha em branco pra preencher depois na tabela; ele queria
-// preencher os campos do item (Tipo, Objeto, Valor Estimado etc.) direto
-// aqui no popup, igual a cara das colunas do grupo A em Consolidação/
-// Lançamento, não um formulário inventado — mesma ordem de exibição de
-// renderConsolidadoDetalhe (SLUGS_ANTES/DEPOIS_NATUREZA) e mesmos tipos de
-// input de renderCelulaConsolEditavel (texto/select/textarea/moeda/número/
-// data), só que como campo de formulário em vez de célula de tabela.
-function campoFormularioDepla(coluna) {
-  const id = `depla-campo-${coluna.id}`;
-  if (coluna.tipo_input === 'select') {
-    const opcoes = (_listasCacheConsol[coluna.lista] || []).map(o =>
-      `<option value="${o.valor.replace(/"/g, '&quot;')}">${o.valor}</option>`).join('');
-    return `<div class="form-group"><label>${coluna.label}</label><select id="${id}" data-coluna="${coluna.id}"><option value="">—</option>${opcoes}</select></div>`;
-  }
-  if (coluna.tipo_input === 'textarea') {
-    return `<div class="form-group"><label>${coluna.label}</label><textarea id="${id}" data-coluna="${coluna.id}" rows="2"></textarea></div>`;
-  }
-  if (coluna.tipo_input === 'moeda') {
-    return `<div class="form-group"><label>${coluna.label}</label><input type="text" id="${id}" data-coluna="${coluna.id}" data-tipo="moeda" placeholder="0,00"></div>`;
-  }
-  if (coluna.tipo_input === 'numero') {
-    return `<div class="form-group"><label>${coluna.label}</label><input type="number" id="${id}" data-coluna="${coluna.id}" step="any"></div>`;
-  }
-  if (coluna.tipo_input === 'data') {
-    return `<div class="form-group"><label>${coluna.label}</label><input type="date" id="${id}" data-coluna="${coluna.id}"></div>`;
-  }
-  return `<div class="form-group"><label>${coluna.label}</label><input type="text" id="${id}" data-coluna="${coluna.id}"></div>`;
-}
-
-function abrirModalLancarItemDepla() {
-  const sel = document.getElementById('lancar-depla-setor');
-  sel.innerHTML = (_consolSetoresUnicos || []).map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
-  document.getElementById('lancar-depla-msg').textContent = '';
-  const btn = document.getElementById('lancar-depla-btn-confirmar');
-  btn.disabled = false;
-  btn.textContent = 'Lançar';
-
-  // Mesma ordem/seleção de colunas de renderConsolidadoDetalhe (grupo A,
-  // sem Nº do item nem colunas "auto") — Natureza entra fixo no meio porque
-  // não é coluna do catálogo (mesmo motivo de lá).
+// Pedido do Alex, 2026-12-09, 3ª rodada: "precisa ser fidedigno ao
+// lançamento original" — depois de criada, a linha mostra TODOS os campos
+// que ela teria na tabela de Consolidação, reaproveitando as MESMAS funções
+// de célula (campoConsolEditavelInner, campoNaturezaInner, badgeContratoInner)
+// que a tabela já usa — cada campo salva sozinho (blur/change), igual lá, em
+// vez de inventar um formulário "solto" com um payload único. Inclui o
+// rateio de fonte pagadora ("⚖", mesmo modal de sempre) e o badge de
+// Contrato (grupo B) — este último só-leitura de propósito, porque quem
+// decide isso é o gestor do setor, não o DEPLA (mesma regra de
+// celulaContratoLeitura/abrirContratoLeitura, só mostrada aqui também).
+function montarCamposFormularioDepla(item) {
   const colunasDfd = (_colunasCatalogo || []).filter(c => c.grupo === 'A' && c.slug !== 'numero_item' && c.tipo_input !== 'auto');
   const SLUGS_ANTES_NATUREZA = ['tipo', 'subitem', 'descricao_objeto'];
   const SLUGS_DEPOIS_NATUREZA = ['valor_estimado', 'fonte_pagadora', 'dependencia'];
@@ -2486,11 +2479,33 @@ function abrirModalLancarItemDepla() {
   const depois = SLUGS_DEPOIS_NATUREZA.map(s => colunasDfd.find(c => c.slug === s)).filter(Boolean);
   const usados = new Set([...SLUGS_ANTES_NATUREZA, ...SLUGS_DEPOIS_NATUREZA]);
   const resto = colunasDfd.filter(c => !usados.has(c.slug));
-  const campoNatureza = `<div class="form-group"><label>Natureza</label><select id="depla-campo-natureza"><option value="">—</option>${_listaNatureza.map(n => `<option value="${n.valor.replace(/"/g, '&quot;')}">${n.valor}</option>`).join('')}</select></div>`;
 
-  document.getElementById('lancar-depla-campos').innerHTML =
-    antes.map(campoFormularioDepla).join('') + campoNatureza + depois.map(campoFormularioDepla).join('') + resto.map(campoFormularioDepla).join('');
+  const campo = coluna => `<div class="form-group${coluna.tipo_input === 'textarea' ? ' campo-full' : ''}"><label>${coluna.label}</label>${campoConsolEditavelInner(item, coluna, true)}</div>`;
+  const campoNatureza = `<div class="form-group"><label>Natureza</label>${campoNaturezaInner(item)}</div>`;
+  const temContrato = (_colunasCatalogo || []).some(c => c.grupo === 'C');
+  const campoContrato = temContrato
+    ? `<div class="form-group campo-full"><label>Contrato</label>${badgeContratoInner(item, _colunasCatalogo || [], item.id)}</div>` : '';
 
+  return antes.map(campo).join('') + campoNatureza + depois.map(campo).join('') + resto.map(campo).join('') + campoContrato;
+}
+
+// null = ainda no passo "Setor" (item não existe); preenchido = passo
+// "Campos" (item já criado, cada campo salva sozinho no servidor).
+let _deplaItemCriadoId = null;
+
+function abrirModalLancarItemDepla() {
+  _deplaItemCriadoId = null;
+  const sel = document.getElementById('lancar-depla-setor');
+  sel.innerHTML = (_consolSetoresUnicos || []).map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
+  sel.disabled = false;
+  document.getElementById('lancar-depla-passo-setor').style.display = '';
+  document.getElementById('lancar-depla-campos').innerHTML = '';
+  document.getElementById('lancar-depla-intro').textContent = 'O setor esqueceu de lançar algum item? Escolha o setor — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.';
+  document.getElementById('lancar-depla-msg').textContent = '';
+  document.getElementById('lancar-depla-btn-cancelar').textContent = 'Cancelar';
+  const btn = document.getElementById('lancar-depla-btn-confirmar');
+  btn.disabled = false;
+  btn.textContent = 'Lançar';
   document.getElementById('modal-lancar-item-depla').classList.add('open');
 }
 
@@ -2503,60 +2518,20 @@ function fecharModalLancarItemDepla() {
 // vezes esperando algo acontecer (confirmado no banco: várias linhas em
 // branco criadas em menos de 1 minuto — removidas depois, pedido explícito
 // dele). Trava o botão assim que clica (e mostra "Lançando…") pra não dar
-// pra clicar de novo enquanto a 1ª chamada ainda não voltou. Também: se
-// algo falhar DEPOIS do popup já ter fechado, a mensagem de erro dentro do
-// popup (agora invisível) não bastava — toast() garante que o erro apareça
-// em qualquer ponto do fluxo.
+// pra clicar de novo enquanto a 1ª chamada ainda não voltou.
 async function confirmarLancarItemDepla() {
-  const setorId = document.getElementById('lancar-depla-setor').value;
-  if (!setorId) return;
   const btn = document.getElementById('lancar-depla-btn-confirmar');
   const msgEl = document.getElementById('lancar-depla-msg');
   if (btn.disabled) return;
-  btn.disabled = true;
-  btn.textContent = 'Lançando…';
-  msgEl.textContent = '';
-  try {
-    const res = await fetch(`/api/pac/dfds/${_consolDfdId}/consolidacao/itens`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setor_id: setorId }),
-    });
-    const dados = await res.json();
-    if (!res.ok) throw new Error(dados.error);
 
-    // Só manda os campos que o Alex efetivamente preencheu — igual à edição
-    // célula a célula de sempre, "só valida a chave que vier presente no
-    // payload" (ver validarCamposObrigatorios em routes/pac.js): campo
-    // deixado em branco aqui não trava a criação, só fica pra completar
-    // depois na tabela, mesmo comportamento de qualquer item novo.
-    const valores = {};
-    document.querySelectorAll('#lancar-depla-campos [data-coluna]').forEach(el => {
-      let v = el.value;
-      if (el.dataset.tipo === 'moeda') v = v === '' ? '' : String(_consolParseMoeda(v) ?? '');
-      if (String(v).trim() !== '') valores[el.dataset.coluna] = v;
-    });
-    const natureza = document.getElementById('depla-campo-natureza').value;
-
-    if (Object.keys(valores).length) {
-      const resValores = await fetch(`/api/pac/consolidacao/itens/${dados.id}/valores`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ valores }),
-      });
-      if (!resValores.ok) {
-        const eValores = await resValores.json().catch(() => ({}));
-        toast(`Item criado, mas houve erro salvando os campos: ${eValores.error || ''}`, 'error');
-      }
-    }
-    if (natureza) {
-      await fetch(`/api/pac/itens/${dados.id}/natureza-consolidacao`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ natureza }),
-      });
-    }
-
+  // Passo 2 ("Concluir"): o item já existe e cada campo já foi salvo sozinho
+  // (igual qualquer linha editável de Consolidação) — só falta fechar e
+  // levar até a linha na tabela.
+  if (_deplaItemCriadoId) {
+    const itemId = _deplaItemCriadoId;
     fecharModalLancarItemDepla();
-    // A linha nova pode ficar fora de algum filtro ativo de Setor/Tipo/Tipo
-    // de Contratação/Natureza (ou da aba "Cancelados"/"Aguardando
+    // A linha pode ficar fora de algum filtro ativo de Setor/Tipo/Tipo de
+    // Contratação/Natureza (ou da aba "Cancelados"/"Aguardando
     // observação") mesmo já preenchida — limpa tudo e garante a aba certa
     // antes de procurar a linha, senão o scroll abaixo não acha nada.
     document.getElementById('consol-filtro-setor').value = '';
@@ -2571,22 +2546,51 @@ async function confirmarLancarItemDepla() {
     // scrollIntoView rodando na mesma microtask do innerHTML às vezes mede
     // a posição antiga e não rola nada.
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      const row = document.querySelector(`tr[data-item-id="${dados.id}"]`);
+      const row = document.querySelector(`tr[data-item-id="${itemId}"]`);
       if (row) {
         row.scrollIntoView({ behavior: 'smooth', block: 'center' });
         row.classList.add('item-destaque');
         setTimeout(() => row.classList.remove('item-destaque'), 2000);
-        toast('Item lançado.');
       } else {
         toast('Item lançado, mas não encontrei a linha pra rolar até ela.', 'error');
       }
     }));
+    return;
+  }
+
+  // Passo 1 ("Lançar"): cria o item em branco na posição certa do setor
+  // escolhido, e then passa pro passo 2 (formulário completo).
+  const setorId = document.getElementById('lancar-depla-setor').value;
+  if (!setorId) return;
+  btn.disabled = true;
+  btn.textContent = 'Lançando…';
+  msgEl.textContent = '';
+  try {
+    const res = await fetch(`/api/pac/dfds/${_consolDfdId}/consolidacao/itens`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ setor_id: setorId }),
+    });
+    const dados = await res.json();
+    if (!res.ok) throw new Error(dados.error);
+    _deplaItemCriadoId = dados.id;
+
+    // Precisa do item carregado em _consolDados (com setor_nome/valores etc.)
+    // pra salvarCampoConsolidacao/abrirModalRateioFonteConsol/
+    // salvarNaturezaConsolidacao acharem ele — mesmo cache que a tabela usa.
+    await renderConsolidadoDetalhe();
+    const item = (_consolDados?.itens || []).find(i => i.id === dados.id);
+    if (!item) throw new Error('Item criado, mas não consegui carregar os campos dele — feche e edite direto na tabela.');
+
+    document.getElementById('lancar-depla-passo-setor').style.display = 'none';
+    document.getElementById('lancar-depla-intro').textContent = `Item ${dados.codigo_pac} criado. Preencha o que já souber — cada campo salva sozinho, o resto pode ser completado depois na tabela.`;
+    document.getElementById('lancar-depla-campos').innerHTML = montarCamposFormularioDepla(item);
+    document.getElementById('lancar-depla-btn-cancelar').textContent = 'Fechar';
+    btn.textContent = 'Concluir';
   } catch (e) {
     msgEl.textContent = e.message;
     toast('Erro: ' + e.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Lançar';
   }
 }
 
