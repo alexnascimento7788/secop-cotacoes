@@ -2483,8 +2483,12 @@ function montarCamposFormularioDepla(item) {
   const campo = coluna => `<div class="form-group${coluna.tipo_input === 'textarea' ? ' campo-full' : ''}"><label>${coluna.label}</label>${campoConsolEditavelInner(item, coluna, true)}</div>`;
   const campoNatureza = `<div class="form-group"><label>Natureza</label>${campoNaturezaInner(item)}</div>`;
   const temContrato = (_colunasCatalogo || []).some(c => c.grupo === 'C');
+  // Posição igual à tabela de Lançamento original — Contrato é a ÚLTIMA
+  // coluna lá também (depois de todas as do grupo A), não a primeira.
+  // "Pendente" aqui só quer dizer que o SETOR ainda não respondeu (quem
+  // decide isso é ele, lá no Lançamento dele, não o DEPLA aqui).
   const campoContrato = temContrato
-    ? `<div class="form-group campo-full"><label>Contrato</label>${badgeContratoInner(item, _colunasCatalogo || [], item.id)}</div>` : '';
+    ? `<div class="form-group campo-full"><label>Contrato</label>${badgeContratoInner(item, _colunasCatalogo || [], item.id)}<p class="text-muted" style="font-size:11px;margin:4px 0 0;">Quem informa isso é o setor, lá no Lançamento dele — aqui é só consulta.</p></div>` : '';
 
   return antes.map(campo).join('') + campoNatureza + depois.map(campo).join('') + resto.map(campo).join('') + campoContrato;
 }
@@ -2502,7 +2506,9 @@ function abrirModalLancarItemDepla() {
   document.getElementById('lancar-depla-campos').innerHTML = '';
   document.getElementById('lancar-depla-intro').textContent = 'O setor esqueceu de lançar algum item? Escolha o setor — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.';
   document.getElementById('lancar-depla-msg').textContent = '';
-  document.getElementById('lancar-depla-btn-cancelar').textContent = 'Cancelar';
+  const btnCancelar = document.getElementById('lancar-depla-btn-cancelar');
+  btnCancelar.textContent = 'Cancelar';
+  btnCancelar.onclick = fecharModalLancarItemDepla;
   const btn = document.getElementById('lancar-depla-btn-confirmar');
   btn.disabled = false;
   btn.textContent = 'Lançar';
@@ -2574,17 +2580,35 @@ async function confirmarLancarItemDepla() {
     if (!res.ok) throw new Error(dados.error);
     _deplaItemCriadoId = dados.id;
 
-    // Precisa do item carregado em _consolDados (com setor_nome/valores etc.)
-    // pra salvarCampoConsolidacao/abrirModalRateioFonteConsol/
-    // salvarNaturezaConsolidacao acharem ele — mesmo cache que a tabela usa.
-    await renderConsolidadoDetalhe();
-    const item = (_consolDados?.itens || []).find(i => i.id === dados.id);
-    if (!item) throw new Error('Item criado, mas não consegui carregar os campos dele — feche e edite direto na tabela.');
+    // Achado do Alex, 2026-12-09: chamar renderConsolidadoDetalhe() aqui só
+    // pra conseguir o item no cache travava a tela por um tempo (~630 itens
+    // reconstruindo thead+tbody inteiros) bem na hora de abrir o formulário.
+    // Em vez de esperar o re-render pesado, monta o item na mão com o que o
+    // POST já devolveu (ele nasce em branco mesmo, não tem nada pra buscar
+    // de verdade) — salvarCampoConsolidacao/abrirModalRateioFonteConsol só
+    // precisam achar ESTE objeto em _consolDados.itens pelo id. O
+    // renderConsolidadoDetalhe() de verdade só roda depois, 1x, ao fechar o
+    // popup (ver abaixo) — aí sim busca o estado real (numero_pac certo etc.).
+    const setorNome = (_consolSetoresUnicos || []).find(([id]) => String(id) === String(setorId))?.[1] || '';
+    const item = {
+      id: dados.id, dfd_id: _consolDfdId, setor_id: Number(setorId), setor_nome: setorNome,
+      numero_item: dados.numero_item, numero_pac: null, codigo_pac: dados.codigo_pac,
+      status_consolidacao: 'em_analise', natureza_consolidacao: null, observacao_consolidacao: null,
+      lancado_depla: 1, valores: {}, trava: null,
+    };
+    _consolDados = _consolDados || { itens: [] };
+    _consolDados.itens.push(item);
 
     document.getElementById('lancar-depla-passo-setor').style.display = 'none';
     document.getElementById('lancar-depla-intro').textContent = `Item ${dados.codigo_pac} criado. Preencha o que já souber — cada campo salva sozinho, o resto pode ser completado depois na tabela.`;
     document.getElementById('lancar-depla-campos').innerHTML = montarCamposFormularioDepla(item);
-    document.getElementById('lancar-depla-btn-cancelar').textContent = 'Fechar';
+    const btnCancelar = document.getElementById('lancar-depla-btn-cancelar');
+    btnCancelar.textContent = 'Fechar';
+    // A partir daqui o item já existe e cada campo salva sozinho — "Fechar"
+    // e "Concluir" fazem a mesma coisa (buscar o estado real e rolar até a
+    // linha), só muda o rótulo. Sem isso, "Fechar" deixava a tabela por
+    // trás do popup sem nunca ter sido atualizada com o item novo.
+    btnCancelar.onclick = confirmarLancarItemDepla;
     btn.textContent = 'Concluir';
   } catch (e) {
     msgEl.textContent = e.message;
