@@ -2074,7 +2074,7 @@ router.patch('/api/pac/itens/:id/natureza-consolidacao', pac, requireRotina('pac
 // PUT /api/pac/itens/:id (edição do setor, com requireDfdEditavel e vínculo
 // de setor): aqui quem edita é o DEPLA, sem nenhum dos dois.
 router.put('/api/pac/consolidacao/itens/:id/valores', pac, requireRotina('pac-gestao', 'alterar'), requireTravaItemConsol, (req, res) => {
-  const item = db.prepare(`SELECT id, dfd_id, especificacao_sem_minimo FROM dfd_itens WHERE id = ? AND excluido_em IS NULL`).get(req.params.id);
+  const item = db.prepare(`SELECT id, dfd_id, especificacao_sem_minimo, lancado_depla FROM dfd_itens WHERE id = ? AND excluido_em IS NULL`).get(req.params.id);
   if (!item) return res.status(404).json({ error: 'Item não encontrado' });
   const dfd = db.prepare(`SELECT status FROM dfds WHERE id = ?`).get(item.dfd_id);
   if (!dfd || dfd.status !== 'em_consolidacao') {
@@ -2082,10 +2082,21 @@ router.put('/api/pac/consolidacao/itens/:id/valores', pac, requireRotina('pac-ge
   }
   const erroEspecificacao = validarCamposObrigatorios(item.dfd_id, req.body?.valores, item.especificacao_sem_minimo);
   if (erroEspecificacao) return res.status(400).json({ error: erroEspecificacao.mensagem, especificacaoMinima: erroEspecificacao });
+  // Grupo B/C (Possui Contrato? + dados do contrato) normalmente só o setor
+  // responde, lá no Lançamento (enquanto o DFD está "aberto") — regra de
+  // propósito, não falta de recurso (ver badgeContratoInner em pac-gestao.js).
+  // Mas um item lançado pelo DEPLA direto aqui NUNCA passa por aquele
+  // Lançamento (o DFD já saiu de "aberto" antes dele existir), então não há
+  // mais ninguém que vá responder isso — achado pelo Alex, 2026-12-09: "como
+  // pode ter essa mensagem [[quem informa isso é o setor]] se o lançamento
+  // será feito naquele momento". Pra ESSES itens (e só pra eles), libera B/C
+  // aqui também.
+  const grupos = item.lancado_depla ? ['A', 'B', 'C'] : ['A'];
+  const phGrupos = grupos.map(() => '?').join(',');
   const colunasAtivas = new Set(db.prepare(`
     SELECT dca.coluna_id FROM dfd_colunas_ativas dca JOIN dfd_colunas_catalogo c ON c.id = dca.coluna_id
-    WHERE dca.dfd_id = ? AND c.grupo = 'A'
-  `).all(item.dfd_id).map(r => r.coluna_id));
+    WHERE dca.dfd_id = ? AND c.grupo IN (${phGrupos})
+  `).all(item.dfd_id, ...grupos).map(r => r.coluna_id));
   const upsert = db.prepare(`
     INSERT INTO dfd_itens_valores (item_id, coluna_id, valor) VALUES (?, ?, ?)
     ON CONFLICT(item_id, coluna_id) DO UPDATE SET valor = excluded.valor
