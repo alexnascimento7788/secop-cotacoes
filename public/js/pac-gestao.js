@@ -2541,9 +2541,10 @@ function abrirModalLancarItemDepla() {
   const sel = document.getElementById('lancar-depla-setor');
   sel.innerHTML = (_consolSetoresUnicos || []).map(([id, nome]) => `<option value="${id}">${nome}</option>`).join('');
   sel.disabled = false;
+  document.getElementById('lancar-depla-objeto').value = '';
   document.getElementById('lancar-depla-passo-setor').style.display = '';
   document.getElementById('lancar-depla-campos').innerHTML = '';
-  document.getElementById('lancar-depla-intro').textContent = 'O setor esqueceu de lançar algum item? Escolha o setor — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.';
+  document.getElementById('lancar-depla-intro').textContent = 'O setor esqueceu de lançar algum item? Escolha o setor e digite o Objeto — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.';
   document.getElementById('lancar-depla-msg').textContent = '';
   const btnCancelar = document.getElementById('lancar-depla-btn-cancelar');
   btnCancelar.textContent = 'Cancelar';
@@ -2603,17 +2604,26 @@ async function confirmarLancarItemDepla() {
     return;
   }
 
-  // Passo 1 ("Lançar"): cria o item em branco na posição certa do setor
-  // escolhido, e then passa pro passo 2 (formulário completo).
+  // Passo 1 ("Lançar"): cria o item na posição certa do setor escolhido —
+  // só a partir daqui, com Setor + Objeto preenchidos (ver objeto abaixo) —
+  // e then passa pro passo 2 (formulário completo).
   const setorId = document.getElementById('lancar-depla-setor').value;
   if (!setorId) return;
+  const objeto = document.getElementById('lancar-depla-objeto').value.trim();
+  // Achado do Alex, 2026-12-10: sem exigir isto, clicar "Lançar" sem digitar
+  // nada criava a linha mesmo assim (nasce já numerada, ocupando lugar na
+  // sequência) — uma linha nula que não dava pra simplesmente não existir
+  // depois. Objeto é o mínimo pra a linha ter sentido, então passa a ser
+  // exigido ANTES de existir, igual o Contrato no "+ Novo item" do
+  // Lançamento comum (ver abrirModalContratoNovoItem em pac-lancamento.js).
+  if (!objeto) { msgEl.textContent = 'Preencha o Objeto antes de lançar.'; return; }
   btn.disabled = true;
   btn.textContent = 'Lançando…';
   msgEl.textContent = '';
   try {
     const res = await fetch(`/api/pac/dfds/${_consolDfdId}/consolidacao/itens`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setor_id: setorId }),
+      body: JSON.stringify({ setor_id: setorId, objeto }),
     });
     const dados = await res.json();
     if (!res.ok) throw new Error(dados.error);
@@ -2623,17 +2633,18 @@ async function confirmarLancarItemDepla() {
     // pra conseguir o item no cache travava a tela por um tempo (~630 itens
     // reconstruindo thead+tbody inteiros) bem na hora de abrir o formulário.
     // Em vez de esperar o re-render pesado, monta o item na mão com o que o
-    // POST já devolveu (ele nasce em branco mesmo, não tem nada pra buscar
-    // de verdade) — salvarCampoConsolidacao/abrirModalRateioFonteConsol só
+    // POST já devolveu (só o Objeto já vem preenchido, o resto fica pro
+    // formulário) — salvarCampoConsolidacao/abrirModalRateioFonteConsol só
     // precisam achar ESTE objeto em _consolDados.itens pelo id. O
     // renderConsolidadoDetalhe() de verdade só roda depois, 1x, ao fechar o
     // popup (ver abaixo) — aí sim busca o estado real (numero_pac certo etc.).
     const setorNome = (_consolSetoresUnicos || []).find(([id]) => String(id) === String(setorId))?.[1] || '';
+    const idColObjeto = colunaId('subitem');
     const item = {
       id: dados.id, dfd_id: _consolDfdId, setor_id: Number(setorId), setor_nome: setorNome,
       numero_item: dados.numero_item, numero_pac: null, codigo_pac: dados.codigo_pac,
       status_consolidacao: 'em_analise', natureza_consolidacao: null, observacao_consolidacao: null,
-      lancado_depla: 1, valores: {}, trava: null,
+      lancado_depla: 1, valores: idColObjeto ? { [idColObjeto]: objeto } : {}, trava: null,
     };
     _consolDados = _consolDados || { itens: [] };
     _consolDados.itens.push(item);

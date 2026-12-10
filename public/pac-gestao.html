@@ -978,17 +978,26 @@
      contrato/rateio de fonte pagadora que a tabela de Consolidação já usa
      (campoConsolEditavelInner/campoNaturezaInner/badgeContratoInner em
      pac-gestao.js), só que soltos como campo de formulário em vez de <td>.
-     2 passos: escolhe o Setor → cria a linha em branco → mostra todos os
-     campos do item pra preencher ali mesmo (cada um salva sozinho, igual na
-     tabela) → "Concluir" fecha e rola/pisca até a linha já preenchida. -->
+     2 passos: escolhe o Setor + digita o Objeto (os 2 únicos campos exigidos
+     pra linha nascer — achado do Alex, 2026-12-10: sem isso dava pra clicar
+     "Lançar" sem digitar nada e virava uma linha nula na numeração) → cria o
+     item já com o Objeto preenchido → mostra o resto dos campos pra
+     completar ali mesmo (cada um salva sozinho, igual na tabela) →
+     "Concluir" fecha e rola/pisca até a linha já preenchida. -->
 <div class="modal-overlay" id="modal-lancar-item-depla">
   <div class="modal-box" style="max-width:720px;max-height:88vh;display:flex;flex-direction:column;border-top:4px solid var(--roxo);">
     <h3 style="flex-shrink:0;font-size:18px;">Lançamento DEPLA</h3>
     <p class="text-muted" id="lancar-depla-intro" style="margin:-8px 0 14px;font-size:12.5px;flex-shrink:0;">O setor esqueceu de lançar algum item? Escolha o setor — a linha entra na posição certa da numeração, marcada como lançada pelo DEPLA.</p>
     <div style="overflow-y:auto;flex:1 1 auto;padding-right:14px;margin-right:-14px;">
-      <div id="lancar-depla-passo-setor" class="form-group" style="max-width:320px;">
-        <label>Setor</label>
-        <select id="lancar-depla-setor"></select>
+      <div id="lancar-depla-passo-setor">
+        <div class="form-group" style="max-width:320px;">
+          <label>Setor</label>
+          <select id="lancar-depla-setor"></select>
+        </div>
+        <div class="form-group" style="max-width:480px;">
+          <label>Objeto</label>
+          <input type="text" id="lancar-depla-objeto" placeholder="O que será contratado">
+        </div>
       </div>
       <div id="lancar-depla-campos" class="depla-form-grid"></div>
     </div>
