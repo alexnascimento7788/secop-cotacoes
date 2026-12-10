@@ -1928,7 +1928,14 @@ router.post('/api/pac/dfds/:id/consolidacao/itens', pac, requireRotina('pac-gest
   const dfdId = Number(req.params.id);
   const { setor_id } = req.body || {};
   let { unidade_id } = req.body || {};
+  const objeto = String(req.body?.objeto || '').trim();
   if (!setor_id) return res.status(400).json({ error: 'Setor é obrigatório.' });
+  // Achado do Alex, 2026-12-10: clicar "Lançar" sem preencher nada criava uma
+  // linha em branco de verdade (nasce já numerada, ocupando lugar na
+  // sequência) — exige o Objeto JÁ aqui, igual o "+ Novo item" do Lançamento
+  // comum exige o Contrato antes de criar (ver abrirModalContratoNovoItem em
+  // pac-lancamento.js): sem isso digitado, nem chega a existir linha nenhuma.
+  if (!objeto) return res.status(400).json({ error: 'Objeto é obrigatório.' });
   const dfd = db.prepare(`SELECT id, titulo, status FROM dfds WHERE id = ?`).get(dfdId);
   if (!dfd) return res.status(404).json({ error: 'DFD não encontrado' });
   if (dfd.status !== 'em_consolidacao') {
@@ -1977,6 +1984,11 @@ router.post('/api/pac/dfds/:id/consolidacao/itens', pac, requireRotina('pac-gest
     VALUES (?, ?, ?, ?, ?, ?, ?, 'em_analise', 1)
   `).run(dfdId, setor_id, numeroItem, req.user.user_id, idPac, codigoPac, unidade_id);
   const itemId = info.lastInsertRowid;
+
+  const subitemColId = colunaId('subitem');
+  if (subitemColId) {
+    db.prepare(`INSERT INTO dfd_itens_valores (item_id, coluna_id, valor) VALUES (?, ?, ?)`).run(itemId, subitemColId, objeto);
+  }
 
   const upd = db.prepare(`UPDATE dfd_itens SET numero_pac = ? WHERE id = ?`);
   let n = 1;
