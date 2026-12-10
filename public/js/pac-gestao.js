@@ -1757,10 +1757,14 @@ async function abrirConsolidadoDetalhe(dfdId, titulo, anoBase) {
 // Opções dos <select> das colunas originais (grupo A) quando editáveis
 // durante a consolidação (dfd.status === 'consolidado') — mesmo padrão de
 // carregarListas() em pac-lancamento.js, cache próprio pra não colidir com
-// _listaNatureza (lista fixa, sem relação com dfd_colunas_catalogo).
+// _listaNatureza (lista fixa, sem relação com dfd_colunas_catalogo). Também
+// cobre grupo B/C (Possui Contrato?/dados do contrato) — só esses dois
+// chegam a ser editados fora do grupo A, e só no popup "Lançamento DEPLA"
+// (ver montarCampoContratoEditavelDepla); sem isso o <select> "Possui
+// contrato?" ficava sem nenhuma opção pra escolher.
 let _listasCacheConsol = {};
 async function carregarListasConsol() {
-  const listas = [...new Set((_colunasCatalogo || []).filter(c => c.grupo === 'A' && c.lista).map(c => c.lista))];
+  const listas = [...new Set((_colunasCatalogo || []).filter(c => ['A', 'B', 'C'].includes(c.grupo) && c.lista).map(c => c.lista))];
   const entradas = await Promise.all(listas.map(async l => {
     const res = await fetch(`/api/pac/parametros?lista=${encodeURIComponent(l)}`);
     return [l, res.ok ? (await res.json()).filter(p => p.ativo) : []];
@@ -2464,13 +2468,20 @@ async function salvarNaturezaConsolidacao(itemId, valor) {
 // Pedido do Alex, 2026-12-09, 3ª rodada: "precisa ser fidedigno ao
 // lançamento original" — depois de criada, a linha mostra TODOS os campos
 // que ela teria na tabela de Consolidação, reaproveitando as MESMAS funções
-// de célula (campoConsolEditavelInner, campoNaturezaInner, badgeContratoInner)
-// que a tabela já usa — cada campo salva sozinho (blur/change), igual lá, em
-// vez de inventar um formulário "solto" com um payload único. Inclui o
-// rateio de fonte pagadora ("⚖", mesmo modal de sempre) e o badge de
-// Contrato (grupo B) — este último só-leitura de propósito, porque quem
-// decide isso é o gestor do setor, não o DEPLA (mesma regra de
-// celulaContratoLeitura/abrirContratoLeitura, só mostrada aqui também).
+// de célula (campoConsolEditavelInner, campoNaturezaInner) que a tabela já
+// usa — cada campo salva sozinho (blur/change), igual lá, em vez de
+// inventar um formulário "solto" com um payload único. Inclui o rateio de
+// fonte pagadora ("⚖", mesmo modal de sempre).
+//
+// Contrato (grupo B "Possui Contrato?" + grupo C, os dados do contrato em
+// si) é EDITÁVEL aqui, ao contrário do resto da Consolidação — achado do
+// Alex, 2026-12-09, 4ª rodada: "como pode ter [a mensagem 'quem informa
+// isso é o setor'] se o lançamento será feito naquele momento" — um item
+// lançado pelo DEPLA direto aqui NUNCA passa pelo Lançamento do setor (o
+// DFD já saiu de "aberto" antes dele existir), então não existe mais
+// ninguém que vá responder isso; "pendente pra sempre" não é opção. Servidor
+// libera grupo B/C neste caso específico (`lancado_depla`, ver PUT
+// .../consolidacao/itens/:id/valores em routes/pac.js).
 function montarCamposFormularioDepla(item) {
   const colunasDfd = (_colunasCatalogo || []).filter(c => c.grupo === 'A' && c.slug !== 'numero_item' && c.tipo_input !== 'auto');
   const SLUGS_ANTES_NATUREZA = ['tipo', 'subitem', 'descricao_objeto'];
@@ -2482,15 +2493,43 @@ function montarCamposFormularioDepla(item) {
 
   const campo = coluna => `<div class="form-group${coluna.tipo_input === 'textarea' ? ' campo-full' : ''}"><label>${coluna.label}</label>${campoConsolEditavelInner(item, coluna, true)}</div>`;
   const campoNatureza = `<div class="form-group"><label>Natureza</label>${campoNaturezaInner(item)}</div>`;
-  const temContrato = (_colunasCatalogo || []).some(c => c.grupo === 'C');
-  // Posição igual à tabela de Lançamento original — Contrato é a ÚLTIMA
-  // coluna lá também (depois de todas as do grupo A), não a primeira.
-  // "Pendente" aqui só quer dizer que o SETOR ainda não respondeu (quem
-  // decide isso é ele, lá no Lançamento dele, não o DEPLA aqui).
-  const campoContrato = temContrato
-    ? `<div class="form-group campo-full"><label>Contrato</label>${badgeContratoInner(item, _colunasCatalogo || [], item.id)}<p class="text-muted" style="font-size:11px;margin:4px 0 0;">Quem informa isso é o setor, lá no Lançamento dele — aqui é só consulta.</p></div>` : '';
 
-  return antes.map(campo).join('') + campoNatureza + depois.map(campo).join('') + resto.map(campo).join('') + campoContrato;
+  // Contrato vem PRIMEIRO no popup (pedido do Alex) — mesmo a tabela de
+  // Lançamento mostrando essa coluna por último, a prioridade pro fluxo de
+  // lançar é essa.
+  return montarCampoContratoEditavelDepla(item) + antes.map(campo).join('') + campoNatureza + depois.map(campo).join('') + resto.map(campo).join('');
+}
+
+function montarCampoContratoEditavelDepla(item) {
+  const possuiCol = (_colunasCatalogo || []).find(c => c.slug === 'possui_contrato');
+  if (!possuiCol) return '';
+  const colunasContrato = (_colunasCatalogo || []).filter(c => c.grupo === 'C');
+  const valorAtual = (item.valores || {})[possuiCol.id];
+  const camposC = colunasContrato.map(c => `<div class="form-group"><label>${c.label}</label>${campoConsolEditavelInner(item, c, true)}</div>`).join('');
+  return `<div class="form-group campo-full">
+    <label>Possui contrato?</label>
+    ${campoConsolEditavelInner(item, possuiCol, true)}
+    <p class="text-muted" style="font-size:11px;margin:6px 0 0;">Item lançado direto na Consolidação, sem passar pelo Lançamento do setor — por isso quem responde isso aqui é o DEPLA mesmo.</p>
+    <div id="depla-contrato-campos-c" class="depla-form-grid" style="margin-top:10px;${valorAtual === 'Sim' ? '' : 'display:none;'}">${camposC}</div>
+  </div>`;
+}
+
+// "Possui contrato?" usa o mesmo <select> genérico de campoConsolEditavelInner
+// (onchange já salva sozinho) — só precisa, ALÉM disso, mostrar/esconder os
+// campos do contrato em si (grupo C) conforme a resposta. Delegação de
+// evento no container (montado 1x por abertura do popup) em vez de reatribuir
+// onchange, pra não precisar saber o id da coluna aqui.
+function ligarToggleContratoDepla() {
+  const container = document.getElementById('lancar-depla-campos');
+  if (!container || container.dataset.toggleContratoLigado) return;
+  container.dataset.toggleContratoLigado = '1';
+  container.addEventListener('change', e => {
+    const el = e.target;
+    const coluna = (_colunasCatalogo || []).find(c => String(c.id) === String(el.dataset.coluna));
+    if (!coluna || coluna.slug !== 'possui_contrato') return;
+    const campos = document.getElementById('depla-contrato-campos-c');
+    if (campos) campos.style.display = el.value === 'Sim' ? '' : 'none';
+  });
 }
 
 // null = ainda no passo "Setor" (item não existe); preenchido = passo
@@ -2602,6 +2641,7 @@ async function confirmarLancarItemDepla() {
     document.getElementById('lancar-depla-passo-setor').style.display = 'none';
     document.getElementById('lancar-depla-intro').textContent = `Item ${dados.codigo_pac} criado. Preencha o que já souber — cada campo salva sozinho, o resto pode ser completado depois na tabela.`;
     document.getElementById('lancar-depla-campos').innerHTML = montarCamposFormularioDepla(item);
+    ligarToggleContratoDepla();
     const btnCancelar = document.getElementById('lancar-depla-btn-cancelar');
     btnCancelar.textContent = 'Fechar';
     // A partir daqui o item já existe e cada campo salva sozinho — "Fechar"
