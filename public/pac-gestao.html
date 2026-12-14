@@ -37,14 +37,22 @@
       position: fixed; inset: 0; z-index: 400; margin: 0; border-radius: 0;
       display: flex; flex-direction: column; overflow: hidden;
     }
-    #consol-card-detalhe.consol-maximizado #consol-corpo-normal { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    #consol-card-detalhe.consol-maximizado #consol-corpo-normal { flex: 1 1 auto; height: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
     /* overflow:hidden aqui (não auto) de propósito — só o .table-wrap de
        dentro deve rolar. Com os dois níveis em auto ao mesmo tempo (bug do
        v4.73.5/6, achado pelo Alex em 2026-12-14: sumia a barra de rolagem
        e o scroll do mouse ficava muito lento), o navegador tinha 2
        containers de scroll aninhados disputando o mesmo gesto de rolagem. */
-    #consol-card-detalhe.consol-maximizado #consol-corpo-normal > div[id^="consol-subtab-"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-    #consol-card-detalhe.consol-maximizado .table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
+    #consol-card-detalhe.consol-maximizado #consol-corpo-normal > div[id^="consol-subtab-"] { flex: 1 1 auto; height: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    /* `height:0` (além de min-height:0) em cada nível da cadeia flex acima —
+       sem isso, Chrome/Blink deixa uma <table> grande dentro ditar a altura
+       do container (cresce pro tamanho do conteúdo em vez de ficar no
+       espaço flexível disponível), e a barra de rolagem do .table-wrap
+       nunca aparece — reportado pelo Alex em 2026-12-14: sumia no Chrome,
+       aparecia normal no Firefox (que já resolve isso só com min-height:0).
+       `height:0` força o Chrome a partir de uma base zero e só crescer via
+       flex-grow, igual o Firefox já fazia. */
+    #consol-card-detalhe.consol-maximizado .table-wrap { flex: 1 1 auto; height: 0; min-height: 0; max-height: none; }
     /* min-width:0 real fix pra barra de rolagem lateral aparecer no lugar
        certo (dentro de .dfd-table-wrap, não na página inteira) — ver
        `.main > *` em style.css pro motivo completo, corrigido lá de forma
