@@ -1715,6 +1715,7 @@ window.addEventListener('beforeunload', liberarLinhaConsolAtual);
 
 async function abrirConsolidadoDetalhe(dfdId, titulo, anoBase) {
   liberarLinhaConsolAtual();
+  desmaximizarConsol();
   _consolDfdId = dfdId;
   _consolSubtabAtual = 'ativos';
   document.getElementById('consol-lista').style.display = 'none';
@@ -1775,8 +1776,32 @@ async function carregarListasConsol() {
 function fecharConsolidadoDetalhe() {
   liberarLinhaConsolAtual();
   _consolDfdId = null;
+  desmaximizarConsol();
   carregarConsolidacaoLista();
 }
+
+// Botão "Maximizar" (tela cheia) — pedido do Alex pra reunião com gestores
+// (2026-12-14): a tabela de Consolidação some com a altura limitada quando
+// projetada (max-height:62vh de .dfd-table-wrap). Alterna a classe
+// .consol-maximizado no card (CSS cobre a viewport inteira e deixa a
+// tabela esticar no espaço que sobra, ver pac-gestao.html).
+function toggleConsolMaximizar() {
+  const card = document.getElementById('consol-card-detalhe');
+  if (card.classList.contains('consol-maximizado')) desmaximizarConsol();
+  else {
+    card.classList.add('consol-maximizado');
+    document.getElementById('consol-btn-maximizar').textContent = '✕ Fechar tela cheia';
+  }
+}
+function desmaximizarConsol() {
+  const card = document.getElementById('consol-card-detalhe');
+  if (card) card.classList.remove('consol-maximizado');
+  const btn = document.getElementById('consol-btn-maximizar');
+  if (btn) btn.textContent = '⛶ Maximizar';
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && document.getElementById('consol-card-detalhe')?.classList.contains('consol-maximizado')) desmaximizarConsol();
+});
 
 function mudarConsolSubtab(tab) {
   _consolSubtabAtual = tab;
