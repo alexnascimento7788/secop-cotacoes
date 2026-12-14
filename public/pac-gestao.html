@@ -22,7 +22,17 @@
        vira flex column cobrindo a viewport inteira, e a tabela (dentro da
        subaba ativa) estica pra ocupar o espaço que sobra, em vez do
        max-height fixo. */
-    #consol-btn-maximizar { position: fixed; bottom: 20px; right: 24px; z-index: 500; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+    /* Pequeno e discreto de propósito (achado do Alex, 2026-12-14: o botão
+       "Maximizar" grande/laranja brigava com o rodapé institucional) —
+       ícone só, redondo, opacidade baixa até passar o mouse por cima. */
+    #consol-btn-maximizar {
+      position: fixed; bottom: 16px; right: 16px; z-index: 500;
+      width: 34px; height: 34px; padding: 0; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 15px; line-height: 1; opacity: .45;
+      box-shadow: 0 1px 4px rgba(0,0,0,.2); transition: opacity .15s;
+    }
+    #consol-btn-maximizar:hover, #consol-btn-maximizar:focus-visible { opacity: 1; }
     #consol-card-detalhe.consol-maximizado {
       position: fixed; inset: 0; z-index: 400; margin: 0; border-radius: 0;
       display: flex; flex-direction: column; overflow: hidden;
@@ -423,7 +433,7 @@
       </div>
       <div id="consol-detalhe" style="display:none;">
         <button class="btn btn-secondary btn-sm" onclick="fecharConsolidadoDetalhe()" style="margin-bottom:14px;">← Voltar</button>
-        <button type="button" class="btn btn-primary" id="consol-btn-maximizar" onclick="toggleConsolMaximizar()" title="Expandir esta tela em modo tela cheia (útil pra projetar em reunião)">⛶ Maximizar</button>
+        <button type="button" class="btn btn-secondary" id="consol-btn-maximizar" onclick="toggleConsolMaximizar()" title="Tela cheia (útil pra projetar em reunião)">⛶</button>
         <div class="pac-card" id="consol-card-detalhe">
           <div class="pac-card-title" id="consol-det-titulo">—</div>
           <div class="text-muted" id="consol-det-vencimento" style="font-size:12.5px;margin-bottom:10px;"></div>

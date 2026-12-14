@@ -1790,14 +1790,19 @@ function toggleConsolMaximizar() {
   if (card.classList.contains('consol-maximizado')) desmaximizarConsol();
   else {
     card.classList.add('consol-maximizado');
-    document.getElementById('consol-btn-maximizar').textContent = '✕ Fechar tela cheia';
+    const btn = document.getElementById('consol-btn-maximizar');
+    btn.textContent = '✕';
+    btn.title = 'Sair da tela cheia (Esc)';
   }
 }
 function desmaximizarConsol() {
   const card = document.getElementById('consol-card-detalhe');
   if (card) card.classList.remove('consol-maximizado');
   const btn = document.getElementById('consol-btn-maximizar');
-  if (btn) btn.textContent = '⛶ Maximizar';
+  if (btn) {
+    btn.textContent = '⛶';
+    btn.title = 'Tela cheia (útil pra projetar em reunião)';
+  }
 }
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.getElementById('consol-card-detalhe')?.classList.contains('consol-maximizado')) desmaximizarConsol();
