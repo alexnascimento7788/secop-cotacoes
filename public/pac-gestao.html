@@ -14,6 +14,22 @@
     /* ── PAC/Gestão (DEPLA) ────────────────────────────────────────────────── */
     .pac-pane { display: none; }
     .pac-pane.active { display: block; }
+    /* Maximizar Consolidação (tela cheia) — pedido do Alex pra reunião com
+       gestores (2026-12-14): projetado, a tabela fica pequena demais por
+       causa do max-height:62vh de .dfd-table-wrap. Botão fixo no canto
+       inferior direito (só existe dentro de #consol-detalhe, então só
+       aparece nessa tela específica) alterna .consol-maximizado no card —
+       vira flex column cobrindo a viewport inteira, e a tabela (dentro da
+       subaba ativa) estica pra ocupar o espaço que sobra, em vez do
+       max-height fixo. */
+    #consol-btn-maximizar { position: fixed; bottom: 20px; right: 24px; z-index: 500; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+    #consol-card-detalhe.consol-maximizado {
+      position: fixed; inset: 0; z-index: 400; margin: 0; border-radius: 0;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    #consol-card-detalhe.consol-maximizado #consol-corpo-normal { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    #consol-card-detalhe.consol-maximizado #consol-corpo-normal > div[id^="consol-subtab-"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+    #consol-card-detalhe.consol-maximizado .table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
     /* min-width:0 real fix pra barra de rolagem lateral aparecer no lugar
        certo (dentro de .dfd-table-wrap, não na página inteira) — ver
        `.main > *` em style.css pro motivo completo, corrigido lá de forma
@@ -407,7 +423,8 @@
       </div>
       <div id="consol-detalhe" style="display:none;">
         <button class="btn btn-secondary btn-sm" onclick="fecharConsolidadoDetalhe()" style="margin-bottom:14px;">← Voltar</button>
-        <div class="pac-card">
+        <button type="button" class="btn btn-primary" id="consol-btn-maximizar" onclick="toggleConsolMaximizar()" title="Expandir esta tela em modo tela cheia (útil pra projetar em reunião)">⛶ Maximizar</button>
+        <div class="pac-card" id="consol-card-detalhe">
           <div class="pac-card-title" id="consol-det-titulo">—</div>
           <div class="text-muted" id="consol-det-vencimento" style="font-size:12.5px;margin-bottom:10px;"></div>
 
