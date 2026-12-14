@@ -38,7 +38,12 @@
       display: flex; flex-direction: column; overflow: hidden;
     }
     #consol-card-detalhe.consol-maximizado #consol-corpo-normal { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-    #consol-card-detalhe.consol-maximizado #consol-corpo-normal > div[id^="consol-subtab-"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+    /* overflow:hidden aqui (não auto) de propósito — só o .table-wrap de
+       dentro deve rolar. Com os dois níveis em auto ao mesmo tempo (bug do
+       v4.73.5/6, achado pelo Alex em 2026-12-14: sumia a barra de rolagem
+       e o scroll do mouse ficava muito lento), o navegador tinha 2
+       containers de scroll aninhados disputando o mesmo gesto de rolagem. */
+    #consol-card-detalhe.consol-maximizado #consol-corpo-normal > div[id^="consol-subtab-"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
     #consol-card-detalhe.consol-maximizado .table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
     /* min-width:0 real fix pra barra de rolagem lateral aparecer no lugar
        certo (dentro de .dfd-table-wrap, não na página inteira) — ver
