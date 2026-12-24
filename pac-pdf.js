@@ -8,7 +8,7 @@
 // completo, não só o que tem consumo).
 const fs = require('fs');
 const path = require('path');
-const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+const { PDFDocument, StandardFonts, rgb, PDFName } = require('pdf-lib');
 
 const PAGE_W = 595.28, PAGE_H = 841.89; // A4 em pontos (72dpi)
 const MARGIN = 56;
@@ -17,6 +17,22 @@ const AZUL_PAC = rgb(0x1A / 255, 0x3F / 255, 0x6B / 255);
 const VERDE_OK = rgb(0x15 / 255, 0x80 / 255, 0x3D / 255);
 const VERMELHO_ESTOUROU = rgb(0xC0 / 255, 0x39 / 255, 0x2B / 255);
 
+// Palavra sozinha mais larga que a coluna inteira (raro, mas acontece em
+// cabeçalhos compactos de tabela estreita, tipo "prioridade"/"desejada" numa
+// coluna de ~40pt) — quebra por caractere em vez de vazar pra coluna vizinha
+// (bug visto na 1ª geração de teste do Plano Anual, v4.75.0).
+function quebrarPalavraLarga(font, size, maxWidth, palavra) {
+  const linhas = [];
+  let resto = palavra;
+  while (font.widthOfTextAtSize(resto, size) > maxWidth && resto.length > 1) {
+    let corte = resto.length;
+    while (corte > 1 && font.widthOfTextAtSize(resto.slice(0, corte), size) > maxWidth) corte--;
+    linhas.push(resto.slice(0, corte));
+    resto = resto.slice(corte);
+  }
+  if (resto) linhas.push(resto);
+  return linhas;
+}
 function wrapText(texto, font, size, maxWidth) {
   const palavras = String(texto || '').split(/\s+/).filter(Boolean);
   const linhas = [];
@@ -25,7 +41,17 @@ function wrapText(texto, font, size, maxWidth) {
     const tentativa = atual ? `${atual} ${p}` : p;
     if (atual && font.widthOfTextAtSize(tentativa, size) > maxWidth) {
       linhas.push(atual);
-      atual = p;
+      if (font.widthOfTextAtSize(p, size) > maxWidth) {
+        const partes = quebrarPalavraLarga(font, size, maxWidth, p);
+        linhas.push(...partes.slice(0, -1));
+        atual = partes[partes.length - 1] || '';
+      } else {
+        atual = p;
+      }
+    } else if (!atual && font.widthOfTextAtSize(p, size) > maxWidth) {
+      const partes = quebrarPalavraLarga(font, size, maxWidth, p);
+      linhas.push(...partes.slice(0, -1));
+      atual = partes[partes.length - 1] || '';
     } else {
       atual = tentativa;
     }
@@ -42,17 +68,24 @@ function truncar(texto, font, size, maxWidth) {
 }
 
 class Escritor {
-  constructor(pdfDoc, regular, negrito, logoImg) {
+  // onNovaPagina (opcional, só o Plano Anual usa): avisado toda vez que uma
+  // página nova nasce, mesmo quando é o garantirEspaco() interno quem decide
+  // (ex.: um parágrafo ou tabela que estoura a página sozinho) — é assim que
+  // o Plano Anual sabe exatamente quais páginas são "corpo" pra numerar no
+  // fim, sem precisar adivinhar quantas páginas cada seção vai ocupar.
+  constructor(pdfDoc, regular, negrito, logoImg, onNovaPagina) {
     this.pdfDoc = pdfDoc;
     this.regular = regular;
     this.negrito = negrito;
     this.logoImg = logoImg;
+    this.onNovaPagina = onNovaPagina || null;
     this.page = null;
     this.y = 0;
   }
   novaPagina() {
     this.page = this.pdfDoc.addPage([PAGE_W, PAGE_H]);
     this.y = PAGE_H - MARGIN;
+    if (this.onNovaPagina) this.onNovaPagina(this.page);
     return this.page;
   }
   espaco(h) { this.y -= h; }
@@ -348,32 +381,387 @@ async function gerarPdfLancamentosDfd(dados, nomeGerador) {
 // ── PAC: PDF do Plano Anual de Contratações (documento final do PAC) ───────
 // Pedido do Alex, 2026-12-24: nova aba "Plano Anual de Contratação" abaixo de
 // Consolidação, com um PDF "fidedigno" a um modelo de referência real que ele
-// recebeu (capa + Apresentação/Objetivo/Metodologia + tabelas de perspectiva
-// orçamentária + Alinhamento a Projetos Estratégicos + Disposições Finais +
-// Anexos com resumo e detalhamento item a item). dados vem de
-// montarDadosPlanoAnual() em routes/pac.js — mesma função monta os dados pra
-// tela E pro PDF, mesmo padrão dos dois relatórios acima.
+// recebeu (37 páginas — capa, página de título, sumário com hiperlink,
+// Apresentação/Objetivo/Metodologia, Perspectiva Orçamentária, Alinhamento a
+// Projetos Estratégicos, Disposições Finais, e um Anexo em PAISAGEM com
+// Resumo + Detalhamento item a item). dados vem de montarDadosPlanoAnual()
+// em routes/pac.js — mesma função monta os dados pra tela E pro PDF.
+//
+// 2026-12-24, 2ª rodada (v4.75.0): o Alex testou a v4.74.0 e pediu fidelidade
+// de verdade ao desenho original — o documento de referência tem 37 páginas,
+// a nossa tinha 18. O que mudou aqui:
+//   - Capa + página de título + divisor "ANEXO I", usando as FOTOS REAIS do
+//     documento de referência (extraídas do próprio PDF dele com pdfimages,
+//     ver assets/plano-anual/ — são institucionais e fixas, não vêm do PAC).
+//   - Sumário com hiperlink de verdade (anotação /Link + /Dest, não só
+//     texto) — ver criarIndiceSumario()/inserirSumario() abaixo.
+//   - O Anexo (Resumo + Detalhamento) é em PAISAGEM no documento de
+//     referência, não retrato — é por isso que a coluna "Natureza" cortava
+//     texto na v4.74.0. Tem cabeçalho/rodapé PRÓPRIOS ("Página X de Y"),
+//     diferentes do rodapé do corpo do documento. Ver criarEscritorAnexo().
+//   - Tabelas desenhadas de verdade (grade com bordas + fundo verde no
+//     cabeçalho/total), texto QUEBRA em várias linhas em vez de truncar com
+//     "…" — ver desenharTabelaGrade() (substitui o desenharTabela() simples
+//     usado nos outros 2 relatórios deste arquivo, que não tem grade).
+//   - 2 gráficos de rosca (indicadores) na Perspectiva Orçamentária — o
+//     documento de referência não tinha, foi pedido do Alex ("vamos tentar
+//     ir um pouco além"). Mesmo padrão visual do donut de detin-pdf.js
+//     (duplicado aqui de propósito, ver nota no topo do arquivo).
 //
 // plano.status ('esboco'|'fechado') é quem decide o selo da capa — não
 // dfd.status: o Plano pode ficar em esboço por um tempo mesmo depois do DFD
 // fechado (fechar o Plano é ação separada, de uso único, só liberada nesse
 // ponto). Os números (resumo/detalhamento) já chegam prontos (ao vivo ou
 // snapshot congelado, dependendo do status) — este arquivo só desenha.
-const COLS_TIPO_VALOR_PCT = [
-  { label: 'Tipo', w: 230 }, { label: 'Valor Estimado', w: 170 }, { label: '%', w: 83.28 },
+
+const VERDE_CEASA = rgb(0x1B / 255, 0x73 / 255, 0x3C / 255);
+const AMARELO_CEASA = rgb(0xF5 / 255, 0xB8 / 255, 0x00 / 255);
+const PRETO_CEASA = rgb(0x23 / 255, 0x1F / 255, 0x20 / 255);
+const VERDE_HEADER_TABELA = rgb(0xD9 / 255, 0xEA / 255, 0xD3 / 255);
+const VERDE_TOTAL_TABELA = rgb(0x93 / 255, 0xC4 / 255, 0x7D / 255);
+const CINZA_HEADER_TABELA = rgb(0.90, 0.90, 0.90);
+const CINZA_BORDA_TABELA = rgb(0.55, 0.55, 0.55);
+const PALETA_DONUT = [VERDE_CEASA, AMARELO_CEASA, AZUL_PAC, VERMELHO_ESTOUROU, rgb(0.55, 0.35, 0.75)];
+const MESES_PT_LONGO = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+function mesAnoLongoBr() {
+  const h = new Date();
+  return `${MESES_PT_LONGO[h.getMonth()]} de ${h.getFullYear()}`;
+}
+
+// Paisagem = retrato girado — A4 continua A4, só troca largura por altura.
+const PAGE_W_L = PAGE_H, PAGE_H_L = PAGE_W;
+const MARGIN_L = 36;
+const CONTENT_W_L = PAGE_W_L - MARGIN_L * 2;
+
+async function carregarAssetsPlanoAnual(pdfDoc) {
+  const dir = path.join(__dirname, 'assets', 'plano-anual');
+  try {
+    const [capa, titulo, mapa] = await Promise.all([
+      pdfDoc.embedJpg(fs.readFileSync(path.join(dir, 'capa-000.jpg'))),
+      pdfDoc.embedJpg(fs.readFileSync(path.join(dir, 'titulo-000.jpg'))),
+      pdfDoc.embedPng(fs.readFileSync(path.join(dir, 'mapa-000.png'))),
+    ]);
+    return { capa, titulo, mapa };
+  } catch {
+    return { capa: null, titulo: null, mapa: null }; // assets ausentes não podem derrubar a geração do PDF
+  }
+}
+
+// drawSvgPath do pdf-lib interpreta o path em convenção SVG (Y cresce pra
+// BAIXO) — diferente do resto deste arquivo, que usa a convenção normal de
+// página do pdf-lib (Y cresce pra cima, origem no canto inferior esquerdo).
+// Pra poder desenhar polígonos usando as MESMAS coordenadas de página de
+// sempre, aplicamos translate (0, altura da página) e escrevemos
+// "altura - y" em cada ponto — assim quem chama nunca precisa pensar em eixo
+// invertido.
+function desenharPoligono(page, alturaPagina, pontos, cor) {
+  const d = pontos.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(2)},${(alturaPagina - y).toFixed(2)}`).join(' ') + ' Z';
+  page.drawSvgPath(d, { x: 0, y: alturaPagina, color: cor });
+}
+
+// Faixa diagonal de triângulos (zigue-zague) — aproximação geométrica do
+// efeito "verde/amarelo/preto" da capa do documento de referência (não é um
+// traçado vetorial exato, já que não temos o arquivo-fonte do design).
+function desenharFaixaTriangulos(page, yBase, altura, cores) {
+  const n = cores.length;
+  const largura = PAGE_W / n;
+  cores.forEach((cor, i) => {
+    const x0 = i * largura, x1 = x0 + largura;
+    const pontos = (i % 2 === 0)
+      ? [[x0, yBase], [x1, yBase], [x0, yBase + altura]]
+      : [[x0, yBase], [x1, yBase], [x1, yBase + altura]];
+    desenharPoligono(page, PAGE_H, pontos, cor);
+  });
+}
+
+// Ícone "cata-vento" (losango verde/amarelo) — mesmo espírito do ícone da
+// marca CEASAMINAS; não temos o vetor original pra embutir, então é
+// recriado com 4 triângulos.
+function desenharLogoCeasaminas(page, cx, cy, raio) {
+  const p = (ax, ay, bx, by) => desenharPoligono(page, PAGE_H, [[cx, cy], [ax, ay], [bx, by]], undefined);
+  desenharPoligono(page, PAGE_H, [[cx, cy], [cx, cy + raio], [cx - raio * 0.55, cy + raio * 0.55]], VERDE_CEASA);
+  desenharPoligono(page, PAGE_H, [[cx, cy], [cx + raio, cy], [cx + raio * 0.55, cy + raio * 0.55]], AMARELO_CEASA);
+  desenharPoligono(page, PAGE_H, [[cx, cy], [cx, cy - raio], [cx + raio * 0.55, cy - raio * 0.55]], VERDE_CEASA);
+  desenharPoligono(page, PAGE_H, [[cx, cy], [cx - raio, cy], [cx - raio * 0.55, cy - raio * 0.55]], AMARELO_CEASA);
+}
+
+// ── Página 1: Capa ───────────────────────────────────────────────────────
+function desenharCapaPlanoAnual(pdfDoc, regular, negrito, assets) {
+  const page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+  if (assets.capa) {
+    const esc = Math.max(PAGE_W / assets.capa.width, PAGE_H / assets.capa.height);
+    const w = assets.capa.width * esc, h = assets.capa.height * esc;
+    page.drawImage(assets.capa, { x: (PAGE_W - w) / 2, y: (PAGE_H - h) / 2, width: w, height: h });
+  }
+  const yDivisao = PAGE_H * 0.56;
+  page.drawRectangle({ x: 0, y: yDivisao, width: PAGE_W, height: PAGE_H - yDivisao, color: rgb(1, 1, 1) });
+  desenharFaixaTriangulos(page, yDivisao - 34, 68, [VERDE_CEASA, AMARELO_CEASA, PRETO_CEASA, VERDE_CEASA, AMARELO_CEASA]);
+  page.drawRectangle({ x: 24, y: PAGE_H - 36, width: 34, height: 18, color: AMARELO_CEASA });
+
+  desenharLogoCeasaminas(page, PAGE_W / 2, PAGE_H * 0.80, 34);
+  const nomeVerde = 'CEASA', nomeAmarelo = 'MINAS', sizeNome = 34;
+  const wVerde = negrito.widthOfTextAtSize(nomeVerde, sizeNome), wAmarelo = negrito.widthOfTextAtSize(nomeAmarelo, sizeNome);
+  const xNome = (PAGE_W - wVerde - wAmarelo) / 2;
+  page.drawText(nomeVerde, { x: xNome, y: PAGE_H * 0.80 - 58, size: sizeNome, font: negrito, color: VERDE_CEASA });
+  page.drawText(nomeAmarelo, { x: xNome + wVerde, y: PAGE_H * 0.80 - 58, size: sizeNome, font: negrito, color: AMARELO_CEASA });
+  const subt = 'CENTRAIS DE ABASTECIMENTO DE MINAS GERAIS';
+  const wSubt = regular.widthOfTextAtSize(subt, 9.5);
+  page.drawText(subt, { x: (PAGE_W - wSubt) / 2, y: PAGE_H * 0.80 - 76, size: 9.5, font: regular, color: rgb(0.35, 0.35, 0.35) });
+  return page;
+}
+
+// ── Página 2: Título (com marca d'água) ─────────────────────────────────
+function desenharTituloPlanoAnual(pdfDoc, regular, negrito, assets, ano) {
+  const page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+  if (assets.titulo) {
+    const esc = Math.max(PAGE_W / assets.titulo.width, PAGE_H / assets.titulo.height);
+    const w = assets.titulo.width * esc, h = assets.titulo.height * esc;
+    page.drawImage(assets.titulo, { x: (PAGE_W - w) / 2, y: (PAGE_H - h) / 2, width: w, height: h, opacity: 0.16 });
+  }
+  const linha1 = 'Plano Anual de', linha2 = `Contratações ${ano}`;
+  const size = 34;
+  [linha1, linha2].forEach((linha, i) => {
+    const w = negrito.widthOfTextAtSize(linha, size);
+    const x = (PAGE_W - w) / 2, y = PAGE_H * 0.46 - i * (size + 10);
+    page.drawText(linha, { x: x + 1, y: y - 1, size, font: negrito, color: rgb(0.78, 0.78, 0.78) }); // sombra sutil
+    page.drawText(linha, { x, y, size, font: negrito, color: rgb(0.15, 0.15, 0.15) });
+  });
+  return page;
+}
+
+// ── Divisor "ANEXO I" ────────────────────────────────────────────────────
+function desenharDivisorAnexoPlanoAnual(pdfDoc, regular, negrito, assets) {
+  const page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+  if (assets.titulo) {
+    const esc = Math.max(PAGE_W / assets.titulo.width, PAGE_H / assets.titulo.height);
+    const w = assets.titulo.width * esc, h = assets.titulo.height * esc;
+    page.drawImage(assets.titulo, { x: (PAGE_W - w) / 2, y: (PAGE_H - h) / 2, width: w, height: h, opacity: 0.16 });
+  }
+  page.drawText('7. ANEXOS', { x: MARGIN, y: PAGE_H - 70, size: 11, font: negrito, color: rgb(0.75, 0.75, 0.75) });
+  const texto = 'ANEXO I', size = 56;
+  const w = negrito.widthOfTextAtSize(texto, size);
+  const x = (PAGE_W - w) / 2, y = PAGE_H * 0.56;
+  page.drawText(texto, { x: x + 2, y: y - 3, size, font: negrito, color: rgb(0.80, 0.80, 0.80) }); // sombra
+  page.drawText(texto, { x, y, size, font: negrito, color: VERDE_CEASA });
+  return page;
+}
+
+// ── Tabela com grade real (bordas + fundo por linha, texto que QUEBRA em
+// várias linhas em vez de truncar) — é a que dá o acabamento "desenhado" do
+// documento de referência. ctx precisa de: .page, .y (gravável),
+// .novaPagina(), .garantirEspaco(h), .regular, .negrito — tanto o Escritor
+// normal (retrato) quanto o cursor de página do Anexo (criarEscritorAnexo,
+// abaixo) servem aqui, sem precisar de 2 implementações.
+function desenharTabelaGrade(ctx, marginX, contentW, cols, linhas, opcoes = {}) {
+  const size = opcoes.size || 9;
+  const alturaMin = size + 7;
+  const corHeaderBg = opcoes.corHeader || VERDE_HEADER_TABELA;
+  function linhasColuna(valor, col, fonte) { return wrapText(String(valor ?? '—'), fonte, size, col.w - 8); }
+  function bordasLinha(yTopo, altura) {
+    let x = marginX;
+    cols.forEach(c => { ctx.page.drawLine({ start: { x, y: yTopo }, end: { x, y: yTopo - altura }, thickness: 0.5, color: CINZA_BORDA_TABELA }); x += c.w; });
+    ctx.page.drawLine({ start: { x, y: yTopo }, end: { x, y: yTopo - altura }, thickness: 0.5, color: CINZA_BORDA_TABELA });
+    ctx.page.drawLine({ start: { x: marginX, y: yTopo - altura }, end: { x: marginX + contentW, y: yTopo - altura }, thickness: 0.5, color: CINZA_BORDA_TABELA });
+  }
+  function desenharCabecalho() {
+    // Cabeçalhos longos (ex.: "Natureza Orçamentária / Financeira", "Grau de
+    // prioridade") precisam quebrar linha igual às células do corpo — sem
+    // isso o texto vaza pra cima da coluna vizinha (bug visto na 1ª geração
+    // de teste da v4.75.0: cabeçalhos sobrepostos e ilegíveis no Anexo).
+    const labelLinhas = cols.map(c => wrapText(c.label, ctx.negrito, size, c.w - 8));
+    const nLinhasHeader = Math.max(1, ...labelLinhas.map(l => l.length));
+    const alturaHeader = Math.max(alturaMin, nLinhasHeader * (size + 2.5) + 5);
+    ctx.garantirEspaco(alturaHeader + 4);
+    const yTopo = ctx.y;
+    ctx.page.drawRectangle({ x: marginX, y: yTopo - alturaHeader, width: contentW, height: alturaHeader, color: corHeaderBg });
+    let x = marginX;
+    cols.forEach((c, i) => {
+      let ty = yTopo - size - 3;
+      labelLinhas[i].forEach(l => {
+        ctx.page.drawText(l, { x: x + 4, y: ty, size, font: ctx.negrito, color: rgb(0, 0, 0) });
+        ty -= size + 2.5;
+      });
+      x += c.w;
+    });
+    ctx.page.drawLine({ start: { x: marginX, y: yTopo }, end: { x: marginX + contentW, y: yTopo }, thickness: 0.6, color: CINZA_BORDA_TABELA });
+    bordasLinha(yTopo, alturaHeader);
+    ctx.y = yTopo - alturaHeader;
+  }
+  desenharCabecalho();
+  linhas.forEach(linha => {
+    const fonte = linha.bold ? ctx.negrito : ctx.regular;
+    const colLinhas = cols.map((c, i) => linhasColuna(linha.valores[i], c, fonte));
+    const nLinhas = Math.max(1, ...colLinhas.map(l => l.length));
+    const alturaLinha = Math.max(alturaMin, nLinhas * (size + 2.5) + 5);
+    const paginaAntes = ctx.page;
+    ctx.garantirEspaco(alturaLinha);
+    if (ctx.page !== paginaAntes) desenharCabecalho();
+    const yTopo = ctx.y;
+    if (linha.bg) ctx.page.drawRectangle({ x: marginX, y: yTopo - alturaLinha, width: contentW, height: alturaLinha, color: linha.bg });
+    let x = marginX;
+    cols.forEach((c, i) => {
+      let ty = yTopo - size - 3;
+      colLinhas[i].forEach(l => {
+        const indent = (i === 0 && linha.indent) ? 10 : 0;
+        const tx = c.align === 'right' ? (x + c.w - 4 - fonte.widthOfTextAtSize(l, size)) : (x + 4 + indent);
+        ctx.page.drawText(l, { x: tx, y: ty, size, font: fonte, color: rgb(0, 0, 0) });
+        ty -= size + 2.5;
+      });
+      x += c.w;
+    });
+    bordasLinha(yTopo, alturaLinha);
+    ctx.y = yTopo - alturaLinha;
+  });
+}
+
+// ── Cursor de página do Anexo (paisagem) — cabeçalho/rodapé PRÓPRIOS,
+// diferentes do resto do documento (nome da empresa + título do plano no
+// topo, "Página X de Y" no rodapé, contando só as páginas do Anexo).
+function criarEscritorAnexo(pdfDoc, regular, negrito, linha1, linha2) {
+  const ctx = { regular, negrito, page: null, y: 0, paginas: [] };
+  ctx.novaPagina = function () {
+    this.page = pdfDoc.addPage([PAGE_W_L, PAGE_H_L]);
+    this.paginas.push(this.page);
+    const y0 = PAGE_H_L - 26;
+    const w1 = negrito.widthOfTextAtSize(linha1, 10.5), w2 = negrito.widthOfTextAtSize(linha2, 10.5);
+    this.page.drawText(linha1, { x: (PAGE_W_L - w1) / 2, y: y0, size: 10.5, font: negrito });
+    this.page.drawText(linha2, { x: (PAGE_W_L - w2) / 2, y: y0 - 14, size: 10.5, font: negrito });
+    this.y = y0 - 32;
+    return this.page;
+  };
+  ctx.garantirEspaco = function (h) { if (this.y - h < 46) this.novaPagina(); };
+  return ctx;
+}
+function numerarPaginasAnexo(ctx, regular) {
+  ctx.paginas.forEach((p, i) => {
+    const texto = `Página ${i + 1} de ${ctx.paginas.length}`;
+    const tw = regular.widthOfTextAtSize(texto, 8.5);
+    p.drawText(texto, { x: (PAGE_W_L - tw) / 2, y: 18, size: 8.5, font: regular, color: rgb(0.5, 0.5, 0.5) });
+  });
+}
+
+// ── Sumário com hiperlink real (anotação /Link + /Dest — clique pula pra
+// página de verdade, não é só texto). Só dá pra desenhar depois que TODAS as
+// páginas-alvo já existem (sabemos o número final delas), por isso o Sumário
+// é a ÚLTIMA página a ganhar conteúdo, embora termine inserida na posição 3
+// do documento (pdfDoc.insertPage não muda a identidade/ref das páginas que
+// já existem, só a posição delas — por isso capturar page.ref ANTES de
+// inserir continua válido).
+function inserirSumario(pdfDoc, regular, negrito, entradas, geradoEm) {
+  const pagina = pdfDoc.insertPage(2, [PAGE_W, PAGE_H]);
+  let y = PAGE_H - MARGIN;
+  pagina.drawText('SUMÁRIO', { x: MARGIN, y, size: 15, font: negrito, color: AZUL_PAC });
+  y -= 34;
+  entradas.forEach(({ label, pagina: paginaAlvo }) => {
+    const numero = pdfDoc.getPages().indexOf(paginaAlvo) + 1;
+    const size = 10.5;
+    const wLabel = negrito.widthOfTextAtSize(label, size);
+    const wNumero = regular.widthOfTextAtSize(String(numero), size);
+    pagina.drawText(label, { x: MARGIN, y, size, font: negrito, color: AZUL_PAC });
+    const xPontos0 = MARGIN + wLabel + 4, xPontos1 = PAGE_W - MARGIN - wNumero - 4;
+    if (xPontos1 > xPontos0) {
+      const pontos = '.'.repeat(Math.max(0, Math.floor((xPontos1 - xPontos0) / regular.widthOfTextAtSize('.', size))));
+      pagina.drawText(pontos, { x: xPontos0, y, size, font: regular, color: rgb(0.6, 0.6, 0.6) });
+    }
+    pagina.drawText(String(numero), { x: PAGE_W - MARGIN - wNumero, y, size, font: regular, color: rgb(0, 0, 0) });
+
+    const alturaLinha = 16;
+    const annotDict = pdfDoc.context.obj({
+      Type: 'Annot', Subtype: 'Link',
+      Rect: [MARGIN, y - 3, PAGE_W - MARGIN, y + size + 1],
+      Border: [0, 0, 0],
+      Dest: [paginaAlvo.ref, 'XYZ', null, null, null],
+    });
+    const annotRef = pdfDoc.context.register(annotDict);
+    const existentes = pagina.node.Annots();
+    pagina.node.set(PDFName.of('Annots'), pdfDoc.context.obj([...(existentes ? existentes.asArray() : []), annotRef]));
+
+    y -= 36;
+  });
+  const dataTxt = geradoEm;
+  const wData = regular.widthOfTextAtSize(dataTxt, 9);
+  pagina.drawText(dataTxt, { x: (PAGE_W - wData) / 2, y: MARGIN - 28, size: 9, font: regular, color: rgb(0.5, 0.5, 0.5) });
+  return pagina;
+}
+
+// ── Gráfico de rosca + legenda (indicador — não existe no documento de
+// referência, foi pedido do Alex: "vamos tentar ir um pouco além e trazer
+// indicadores"). svgArcoPizza/desenharDonutPdf duplicados de detin-pdf.js de
+// propósito (ver nota no topo do arquivo — cada módulo tem o próprio .js).
+function svgArcoPizzaPlano(raio, fracInicio, fracFim) {
+  const ang0 = (-90 + 360 * fracInicio) * Math.PI / 180, ang1 = (-90 + 360 * fracFim) * Math.PI / 180;
+  const x0 = raio * Math.cos(ang0), y0 = raio * Math.sin(ang0);
+  const x1 = raio * Math.cos(ang1), y1 = raio * Math.sin(ang1);
+  const largeArc = (fracFim - fracInicio) > 0.5 ? 1 : 0;
+  return `M 0,0 L ${x0.toFixed(2)},${y0.toFixed(2)} A ${raio},${raio} 0 ${largeArc} 1 ${x1.toFixed(2)},${y1.toFixed(2)} Z`;
+}
+function desenharDonutPlano(page, cx, cy, raioExt, raioInt, itens, valorFn, corFn) {
+  const total = itens.reduce((s, it) => s + valorFn(it), 0) || 1;
+  let acumulado = 0;
+  itens.forEach((it, i) => {
+    const frac = valorFn(it) / total;
+    if (frac <= 0) return;
+    const cor = corFn(it, i);
+    if (frac >= 0.999) page.drawCircle({ x: cx, y: cy, size: raioExt, color: cor });
+    else page.drawSvgPath(svgArcoPizzaPlano(raioExt, acumulado, acumulado + frac), { x: cx, y: cy, color: cor });
+    acumulado += frac;
+  });
+  page.drawCircle({ x: cx, y: cy, size: raioInt, color: rgb(1, 1, 1) });
+}
+function desenharDonutComLegenda(w, titulo, itens, labelFn, valorFn) {
+  w.garantirEspaco(118);
+  w.subtitulo(titulo);
+  const yTopo = w.y, cx = MARGIN + 52, cy = yTopo - 54, raioExt = 44, raioInt = 23;
+  const total = itens.reduce((s, it) => s + valorFn(it), 0) || 1;
+  desenharDonutPlano(w.page, cx, cy, raioExt, raioInt, itens, valorFn, (it, i) => PALETA_DONUT[i % PALETA_DONUT.length]);
+  let ly = yTopo - 14;
+  itens.forEach((it, i) => {
+    const valor = valorFn(it), pct = (valor / total) * 100;
+    w.page.drawRectangle({ x: MARGIN + 120, y: ly - 8, width: 9, height: 9, color: PALETA_DONUT[i % PALETA_DONUT.length] });
+    w.page.drawText(`${labelFn(it)} — ${fmtMoeda(valor)} (${pct.toFixed(1)}%)`, { x: MARGIN + 134, y: ly - 7, size: 9, font: w.regular });
+    ly -= 16;
+  });
+  w.y = yTopo - 118;
+}
+
+// ── Colunas das tabelas (larguras em fração do espaço útil disponível —
+// calculadas na hora, já que o Anexo usa uma página mais larga, em
+// paisagem, que o corpo do documento) ───────────────────────────────────
+function colsTipoValorPct(contentW, labelTipo = 'Tipo') {
+  return [
+    { label: labelTipo, w: contentW * 0.52 },
+    { label: 'Valor Estimado', w: contentW * 0.30, align: 'right' },
+    { label: '%', w: contentW * 0.18, align: 'right' },
+  ];
+}
+function colsNaturezaQtdValorPct(contentW) {
+  return [
+    { label: 'Natureza', w: contentW * 0.42 },
+    { label: 'Qtd. Itens', w: contentW * 0.15, align: 'right' },
+    { label: 'Valor', w: contentW * 0.28, align: 'right' },
+    { label: '%', w: contentW * 0.15, align: 'right' },
+  ];
+}
+function colsAlinhamento(contentW) {
+  return [
+    { label: 'Objeto', w: contentW * 0.27 },
+    { label: 'Tipo', w: contentW * 0.14 },
+    { label: 'Valor Estimado', w: contentW * 0.16, align: 'right' },
+    { label: 'Perspectiva', w: contentW * 0.20 },
+    { label: 'Alinhamento Estratégico', w: contentW * 0.23 },
+  ];
+}
+// Unidade carrega nomes sempre longos ("CeasaMinas - Unidade Contagem" etc.)
+// — largura pensada pra quebrar em só 2 linhas, não 3 (testado com os nomes
+// reais de unidades/setores do banco).
+const FRACOES_DETALHAMENTO = [0.035, 0.065, 0.145, 0.125, 0.31, 0.08, 0.045, 0.08, 0.06, 0.055];
+const LABELS_DETALHAMENTO = [
+  'Nº', 'Área Requisitante', 'Unidade', 'Natureza Orçamentária / Financeira', 'Descrição sucinta do objeto',
+  'Unidade de medida', 'Qtd.', 'Estimativa preliminar do valor (Anual)', 'Grau de prioridade', 'Data desejada',
 ];
-const COLS_NATUREZA_QTD_VALOR_PCT = [
-  { label: 'Natureza', w: 230 }, { label: 'Qtd. Itens', w: 70 }, { label: 'Valor', w: 120 }, { label: '%', w: 63.28 },
-];
-const COLS_ALINHAMENTO = [
-  { label: 'Objeto', w: 110 }, { label: 'Tipo', w: 70 }, { label: 'Valor Estimado', w: 75 },
-  { label: 'Perspectiva', w: 110 }, { label: 'Alinhamento Estratégico', w: 118.28 },
-];
-const COLS_DETALHAMENTO = [
-  { label: 'Nº', w: 22 }, { label: 'Setor', w: 60 }, { label: 'Unidade', w: 42 }, { label: 'Natureza', w: 72 },
-  { label: 'Objeto', w: 110 }, { label: 'Unid.', w: 28 }, { label: 'Qtd', w: 22 }, { label: 'Valor Est.', w: 55 },
-  { label: 'Prioridade', w: 36 }, { label: 'Data Desej.', w: 36.28 },
-];
+function colsDetalhamento(contentW) {
+  return LABELS_DETALHAMENTO.map((label, i) => ({ label, w: FRACOES_DETALHAMENTO[i] * contentW, align: (i === 6 || i === 7) ? 'right' : undefined }));
+}
 // Ordem fixa de exibição (Investimento → Materiais → Serviços), igual ao
 // documento de referência — nunca por valor, senão a ordem pularia de ano
 // pra ano conforme o que pesa mais naquele PAC.
@@ -383,7 +771,7 @@ function ordenarPorTipoPlano(porTipo) {
 }
 function linhasTipoComTotal(porTipo, totalValor) {
   const linhas = ordenarPorTipoPlano(porTipo).map(t => ({ valores: [t.label, fmtMoeda(t.valor), `${t.pct.toFixed(2)}%`] }));
-  linhas.push({ valores: ['Total Geral', fmtMoeda(totalValor), '100,00%'] });
+  linhas.push({ valores: ['Total Geral', fmtMoeda(totalValor), '100,00%'], bold: true, bg: VERDE_TOTAL_TABELA });
   return linhas;
 }
 function itemParaLinhaDetalhamento(i) {
@@ -396,14 +784,23 @@ async function gerarPdfPlanoAnual(dados, nomeGerador) {
   const pdfDoc = await PDFDocument.create();
   const regular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const negrito = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const logoImg = await carregarLogo(pdfDoc);
-  const w = new Escritor(pdfDoc, regular, negrito, logoImg);
-  const subtituloPagina = `Plano Anual de Contratações ${dados.dfd.ano_base}`;
-  const { plano, resumo, detalhamento, alinhamentos } = dados;
+  const assets = await carregarAssetsPlanoAnual(pdfDoc);
+  const { plano, resumo, detalhamento, alinhamentos, dfd } = dados;
+  const ano = dfd.ano_base;
+  const geradoEmTxt = mesAnoLongoBr();
+  const sumario = []; // { label, pagina } — preenchido ao longo do corpo, desenhado só no fim
 
+  desenharCapaPlanoAnual(pdfDoc, regular, negrito, assets);
+  desenharTituloPlanoAnual(pdfDoc, regular, negrito, assets, ano);
+
+  // Corpo: SEM o cabeçalho com logo dos outros 2 relatórios deste arquivo —
+  // o documento de referência não tem header repetido, só título + rodapé
+  // com data/página. paginasCorpo junta TODA página criada (inclusive pela
+  // paginação automática do garantirEspaco interno) pra numerar no fim.
+  const paginasCorpo = [];
+  const w = new Escritor(pdfDoc, regular, negrito, null, p => paginasCorpo.push(p));
   w.novaPagina();
-  w.cabecalho(subtituloPagina);
-  w.titulo(`Plano Anual de Contratações de ${dados.dfd.ano_base}`);
+  w.titulo(`Plano Anual de Contratações de ${ano}`);
   if (plano.status === 'fechado') {
     w.paragrafo(`Plano Final — fechado em ${dataHojeBrDe(plano.fechado_em)} por ${plano.fechado_por_nome}.`, 10.5, VERDE_OK);
   } else {
@@ -412,20 +809,28 @@ async function gerarPdfPlanoAnual(dados, nomeGerador) {
   w.paragrafo(`Gerado em ${dataHojeBr()} por ${nomeGerador}.`, 9, rgb(0.5, 0.5, 0.5));
   w.espaco(4);
 
-  w.titulo('1. Apresentação');
+  w.titulo('1. APRESENTAÇÃO');
+  sumario.push({ label: '1. APRESENTAÇÃO', pagina: w.page });
   plano.texto_apresentacao.split('\n\n').forEach(p => w.paragrafo(p));
 
-  w.titulo('2. Objetivo');
+  w.titulo('2. OBJETIVO');
+  sumario.push({ label: '2. OBJETIVO', pagina: w.page });
   plano.texto_objetivo.split('\n\n').forEach(p => w.paragrafo(p));
 
-  w.titulo('3. Metodologia');
+  w.titulo('3. METODOLOGIA');
+  sumario.push({ label: '3. METODOLOGIA', pagina: w.page });
   plano.texto_metodologia.split('\n\n').forEach(p => w.paragrafo(p));
 
-  w.titulo(`4. Perspectiva Orçamentária do PAC-${dados.dfd.ano_base}`);
-  w.paragrafo(`De acordo com os valores apurados, o PAC-${dados.dfd.ano_base} está estimado em ${fmtMoeda(resumo.total_valor)}, para ${resumo.total_itens} demanda(s).`);
+  w.titulo(`4. PERSPECTIVA ORÇAMENTÁRIA DO PAC-${ano}`);
+  sumario.push({ label: `4. PERSPECTIVA ORÇAMENTÁRIA DO PAC-${ano}`, pagina: w.page });
+  w.paragrafo(`De acordo com os valores apurados, o PAC-${ano} está estimado em ${fmtMoeda(resumo.total_valor)}, para ${resumo.total_itens} demanda(s).`);
 
   w.subtitulo('Tabela 1 — Tipo de Contratação');
-  desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_TIPO_VALOR_PCT, linhasTipoComTotal(resumo.por_tipo, resumo.total_valor));
+  desenharTabelaGrade(w, MARGIN, CONTENT_W, colsTipoValorPct(CONTENT_W, 'Tipo de Contratação'), linhasTipoComTotal(resumo.por_tipo, resumo.total_valor));
+  w.espaco(10);
+  if (resumo.por_tipo.length) {
+    desenharDonutComLegenda(w, 'Indicador — distribuição por tipo', ordenarPorTipoPlano(resumo.por_tipo), t => t.label, t => t.valor);
+  }
   w.linha();
 
   w.subtitulo('Tabela 2 — Novas Contratações');
@@ -434,7 +839,7 @@ async function gerarPdfPlanoAnual(dados, nomeGerador) {
     { label: 'Valor:', valor: fmtMoeda(resumo.novas.total_valor) },
   ]);
   if (resumo.novas.total_itens) {
-    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_TIPO_VALOR_PCT, linhasTipoComTotal(resumo.novas.por_tipo, resumo.novas.total_valor));
+    desenharTabelaGrade(w, MARGIN, CONTENT_W, colsTipoValorPct(CONTENT_W), linhasTipoComTotal(resumo.novas.por_tipo, resumo.novas.total_valor));
   } else {
     w.paragrafo('Nenhuma nova contratação nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
   }
@@ -446,7 +851,7 @@ async function gerarPdfPlanoAnual(dados, nomeGerador) {
     { label: 'Valor:', valor: fmtMoeda(resumo.manutencao.total_valor) },
   ]);
   if (resumo.manutencao.total_itens) {
-    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_TIPO_VALOR_PCT, linhasTipoComTotal(resumo.manutencao.por_tipo, resumo.manutencao.total_valor));
+    desenharTabelaGrade(w, MARGIN, CONTENT_W, colsTipoValorPct(CONTENT_W), linhasTipoComTotal(resumo.manutencao.por_tipo, resumo.manutencao.total_valor));
   } else {
     w.paragrafo('Nenhuma manutenção de contrato (aditivo) nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
   }
@@ -454,66 +859,106 @@ async function gerarPdfPlanoAnual(dados, nomeGerador) {
 
   w.subtitulo('Tabela 4 — Representatividade do Investimento');
   if (resumo.representatividade_investimento.length) {
-    const linhasRepr = resumo.representatividade_investimento.map(r => ({
-      valores: [r.natureza, r.total_itens, fmtMoeda(r.valor), `${r.pct.toFixed(2)}%`],
-    }));
-    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_NATUREZA_QTD_VALOR_PCT, linhasRepr);
+    const linhasRepr = resumo.representatividade_investimento.map(r => ({ valores: [r.natureza, r.total_itens, fmtMoeda(r.valor), `${r.pct.toFixed(2)}%`] }));
+    desenharTabelaGrade(w, MARGIN, CONTENT_W, colsNaturezaQtdValorPct(CONTENT_W), linhasRepr);
+    w.espaco(10);
+    desenharDonutComLegenda(w, 'Indicador — representatividade do investimento', resumo.representatividade_investimento,
+      r => r.natureza.replace(/^Investimento - /, ''), r => r.valor);
   } else {
     w.paragrafo('Nenhum item de Investimento.', 9, rgb(0.5, 0.5, 0.5));
   }
   w.linha();
 
-  w.titulo('5. Alinhamento aos Projetos Estratégicos');
+  w.titulo('5. ALINHAMENTO AOS PROJETOS ESTRATÉGICOS');
+  sumario.push({ label: '5. ALINHAMENTO AOS PROJETOS ESTRATÉGICOS', pagina: w.page });
+  if (assets.mapa) {
+    w.garantirEspaco(180);
+    const escMapa = Math.min(CONTENT_W / assets.mapa.width, 170 / assets.mapa.height);
+    const wM = assets.mapa.width * escMapa, hM = assets.mapa.height * escMapa;
+    w.page.drawImage(assets.mapa, { x: MARGIN + (CONTENT_W - wM) / 2, y: w.y - hM, width: wM, height: hM });
+    w.y -= hM + 8;
+    w.paragrafo('Figura 1: Mapa Estratégico CeasaMinas', 8.5, rgb(0.4, 0.4, 0.4));
+  }
   if (alinhamentos.length) {
-    const linhasAlinh = alinhamentos.map(a => ({
-      valores: [a.objeto, a.tipo_contratacao, fmtMoeda(a.valor_estimado), a.perspectiva || '—', a.alinhamento || '—'],
-    }));
-    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_ALINHAMENTO, linhasAlinh);
+    const linhasAlinh = alinhamentos.map(a => ({ valores: [a.objeto, a.tipo_contratacao, fmtMoeda(a.valor_estimado), a.perspectiva || '—', a.alinhamento || '—'] }));
+    desenharTabelaGrade(w, MARGIN, CONTENT_W, colsAlinhamento(CONTENT_W), linhasAlinh, { corHeader: AZUL_PAC, size: 8.5 });
   } else {
     w.paragrafo('Nenhuma contratação destacada para esta edição do Plano.', 10, rgb(0.5, 0.5, 0.5));
   }
 
-  w.titulo('6. Disposições Finais');
+  w.titulo('6. DISPOSIÇÕES FINAIS');
+  sumario.push({ label: '6. DISPOSIÇÕES FINAIS', pagina: w.page });
   plano.texto_disposicoes_finais.split('\n\n').forEach(p => w.paragrafo(p));
 
-  w.titulo('7. Anexos');
+  // ── Anexo I (paisagem) — Resumo + Detalhamento ──────────────────────────
+  const paginaDivisor = desenharDivisorAnexoPlanoAnual(pdfDoc, regular, negrito, assets);
+  sumario.push({ label: '7. ANEXOS', pagina: paginaDivisor });
 
-  w.subtitulo('Anexo I — Resumo do Plano');
-  desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`,
-    COLS_NATUREZA_QTD_VALOR_PCT.map((c, i) => i === 0 ? { ...c, label: 'Tipo de Item' } : c),
-    [
-      ...ordenarPorTipoPlano(resumo.por_tipo).map(t => ({ valores: [t.label, t.total_itens, fmtMoeda(t.valor), `${t.pct.toFixed(2)}%`] })),
-      { valores: ['Total Geral', resumo.total_itens, fmtMoeda(resumo.total_valor), '100,00%'] },
-    ]);
-  w.linha();
+  const anexo = criarEscritorAnexo(pdfDoc, regular, negrito, 'CENTRAIS DE ABASTECIMENTO DE MINAS GERAIS S/A', `PLANO ANUAL DE CONTRATAÇÕES DE ${ano}`);
+  anexo.novaPagina();
+  anexo.page.drawText('RESUMO DO PLANO', { x: (PAGE_W_L - negrito.widthOfTextAtSize('RESUMO DO PLANO', 14)) / 2, y: anexo.y, size: 14, font: negrito, color: AZUL_PAC });
+  anexo.y -= 24;
 
-  w.subtitulo('Anexo II — Detalhamento do Plano Anual de Contratações');
+  const LABEL_RESUMO_TIPO = { Investimento: '1. Investimento', Materiais: '2. Custeio - Materiais', Serviços: '3. Custeio - Serviços' };
+  const linhasResumo = [];
+  ordenarPorTipoPlano(resumo.por_tipo).forEach(t => {
+    linhasResumo.push({ valores: [LABEL_RESUMO_TIPO[t.label] || t.label, fmtMoeda(t.valor), `${t.pct.toFixed(2)}%`], bold: true, bg: VERDE_HEADER_TABELA });
+    if (t.label === 'Investimento') {
+      resumo.representatividade_investimento.forEach(r => {
+        linhasResumo.push({ valores: [r.natureza.replace(/^Investimento - /, ''), fmtMoeda(r.valor), `${r.pct.toFixed(2)}%`], indent: true });
+      });
+    }
+  });
+  linhasResumo.push({ valores: ['Total Geral', fmtMoeda(resumo.total_valor), '100,00%'], bold: true, bg: VERDE_TOTAL_TABELA });
+  desenharTabelaGrade(anexo, MARGIN_L, CONTENT_W_L,
+    [{ label: 'Tipo de Item', w: CONTENT_W_L * 0.52 }, { label: 'Estimativa preliminar do valor (Anual)', w: CONTENT_W_L * 0.30, align: 'right' }, { label: '% (Total)', w: CONTENT_W_L * 0.18, align: 'right' }],
+    linhasResumo, { size: 9.5 });
+  anexo.y -= 22;
+
+  const tituloDetalhamento = 'DETALHAMENTO DO PLANO ANUAL DE CONTRATAÇÕES';
+  anexo.garantirEspaco(30);
+  anexo.page.drawText(tituloDetalhamento, { x: (PAGE_W_L - negrito.widthOfTextAtSize(tituloDetalhamento, 14)) / 2, y: anexo.y, size: 14, font: negrito, color: AZUL_PAC });
+  anexo.y -= 26;
+
+  const colsDet = colsDetalhamento(CONTENT_W_L);
   if (detalhamento.imobilizado.length) {
-    w.subtitulo('1 — Ativo Imobilizado (Investimento)', AZUL_PAC);
+    anexo.garantirEspaco(18);
+    anexo.page.drawText('1 - Ativo Imobilizado - Investimento', { x: MARGIN_L, y: anexo.y, size: 11, font: negrito });
+    anexo.y -= 18;
     detalhamento.imobilizado.forEach((grupo, i) => {
-      w.subtitulo(`1.${i + 1} — ${grupo.natureza}`);
-      desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_DETALHAMENTO, grupo.itens.map(itemParaLinhaDetalhamento));
+      anexo.garantirEspaco(16);
+      anexo.page.drawText(`1.1.${i + 1} - ${grupo.natureza.replace(/^Investimento - /, '')}`, { x: MARGIN_L, y: anexo.y, size: 10, font: negrito });
+      anexo.y -= 16;
+      desenharTabelaGrade(anexo, MARGIN_L, CONTENT_W_L, colsDet, grupo.itens.map(itemParaLinhaDetalhamento), { size: 8, corHeader: CINZA_HEADER_TABELA });
+      anexo.y -= 10;
     });
-  } else {
-    w.paragrafo('Nenhum item de Investimento (Imobilizado) nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
   }
-
-  w.subtitulo('2 — Material', AZUL_PAC);
   if (detalhamento.material.length) {
-    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_DETALHAMENTO, detalhamento.material.map(itemParaLinhaDetalhamento));
-  } else {
-    w.paragrafo('Nenhum item de Material nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+    anexo.garantirEspaco(18);
+    anexo.page.drawText('2 - Material', { x: MARGIN_L, y: anexo.y, size: 11, font: negrito });
+    anexo.y -= 18;
+    desenharTabelaGrade(anexo, MARGIN_L, CONTENT_W_L, colsDet, detalhamento.material.map(itemParaLinhaDetalhamento), { size: 8, corHeader: CINZA_HEADER_TABELA });
+    anexo.y -= 10;
   }
-
-  w.subtitulo('3 — Serviço', AZUL_PAC);
   if (detalhamento.servico.length) {
-    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_DETALHAMENTO, detalhamento.servico.map(itemParaLinhaDetalhamento));
-  } else {
-    w.paragrafo('Nenhum item de Serviço nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+    anexo.garantirEspaco(18);
+    anexo.page.drawText('3 - Serviço', { x: MARGIN_L, y: anexo.y, size: 11, font: negrito });
+    anexo.y -= 18;
+    desenharTabelaGrade(anexo, MARGIN_L, CONTENT_W_L, colsDet, detalhamento.servico.map(itemParaLinhaDetalhamento), { size: 8, corHeader: CINZA_HEADER_TABELA });
   }
+  numerarPaginasAnexo(anexo, regular);
 
-  w.page.drawText('PAC — Departamento de Planejamento (DEPLA)', { x: MARGIN, y: MARGIN - 28, size: 8.5, font: regular, color: rgb(0.6, 0.6, 0.6) });
-  numerarPaginas(pdfDoc, regular);
+  // ── Sumário (inserido por último, já sabendo em qual página real cada
+  // seção caiu) + rodapé do corpo (data + nº de página, só nas páginas sem
+  // cabeçalho/rodapé próprio) ──────────────────────────────────────────────
+  inserirSumario(pdfDoc, regular, negrito, sumario, geradoEmTxt);
+  paginasCorpo.forEach(p => {
+    const numero = pdfDoc.getPages().indexOf(p) + 1;
+    const wData = regular.widthOfTextAtSize(geradoEmTxt, 9);
+    p.drawText(geradoEmTxt, { x: (PAGE_W - wData) / 2, y: MARGIN - 28, size: 9, font: regular, color: rgb(0.5, 0.5, 0.5) });
+    p.drawText(String(numero), { x: PAGE_W - MARGIN - regular.widthOfTextAtSize(String(numero), 9), y: MARGIN - 28, size: 9, font: regular, color: rgb(0.5, 0.5, 0.5) });
+  });
+
   const bytes = await pdfDoc.save();
   return Buffer.from(bytes);
 }
