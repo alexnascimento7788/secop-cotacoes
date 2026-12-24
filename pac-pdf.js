@@ -156,6 +156,15 @@ function dataHojeBr() {
   const h = new Date();
   return `${String(h.getDate()).padStart(2, '0')}/${String(h.getMonth() + 1).padStart(2, '0')}/${h.getFullYear()}`;
 }
+// Formata um datetime já gravado no banco (formato 'YYYY-MM-DD HH:MM:SS',
+// sem timezone — mesmo padrão datetime('now') do SQLite) — diferente de
+// dataHojeBr(), que é sempre "agora".
+function dataHojeBrDe(dataStr) {
+  if (!dataStr) return '—';
+  const [data] = String(dataStr).split(' ');
+  const [ano, mes, dia] = data.split('-');
+  return `${dia}/${mes}/${ano}`;
+}
 function fmtMoeda(v) {
   return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -336,4 +345,177 @@ async function gerarPdfLancamentosDfd(dados, nomeGerador) {
   return Buffer.from(bytes);
 }
 
-module.exports = { gerarPdfOrcamentoDfd, gerarPdfLancamentosDfd };
+// ── PAC: PDF do Plano Anual de Contratações (documento final do PAC) ───────
+// Pedido do Alex, 2026-12-24: nova aba "Plano Anual de Contratação" abaixo de
+// Consolidação, com um PDF "fidedigno" a um modelo de referência real que ele
+// recebeu (capa + Apresentação/Objetivo/Metodologia + tabelas de perspectiva
+// orçamentária + Alinhamento a Projetos Estratégicos + Disposições Finais +
+// Anexos com resumo e detalhamento item a item). dados vem de
+// montarDadosPlanoAnual() em routes/pac.js — mesma função monta os dados pra
+// tela E pro PDF, mesmo padrão dos dois relatórios acima.
+//
+// plano.status ('esboco'|'fechado') é quem decide o selo da capa — não
+// dfd.status: o Plano pode ficar em esboço por um tempo mesmo depois do DFD
+// fechado (fechar o Plano é ação separada, de uso único, só liberada nesse
+// ponto). Os números (resumo/detalhamento) já chegam prontos (ao vivo ou
+// snapshot congelado, dependendo do status) — este arquivo só desenha.
+const COLS_TIPO_VALOR_PCT = [
+  { label: 'Tipo', w: 230 }, { label: 'Valor Estimado', w: 170 }, { label: '%', w: 83.28 },
+];
+const COLS_NATUREZA_QTD_VALOR_PCT = [
+  { label: 'Natureza', w: 230 }, { label: 'Qtd. Itens', w: 70 }, { label: 'Valor', w: 120 }, { label: '%', w: 63.28 },
+];
+const COLS_ALINHAMENTO = [
+  { label: 'Objeto', w: 110 }, { label: 'Tipo', w: 70 }, { label: 'Valor Estimado', w: 75 },
+  { label: 'Perspectiva', w: 110 }, { label: 'Alinhamento Estratégico', w: 118.28 },
+];
+const COLS_DETALHAMENTO = [
+  { label: 'Nº', w: 22 }, { label: 'Setor', w: 60 }, { label: 'Unidade', w: 42 }, { label: 'Natureza', w: 72 },
+  { label: 'Objeto', w: 110 }, { label: 'Unid.', w: 28 }, { label: 'Qtd', w: 22 }, { label: 'Valor Est.', w: 55 },
+  { label: 'Prioridade', w: 36 }, { label: 'Data Desej.', w: 36.28 },
+];
+// Ordem fixa de exibição (Investimento → Materiais → Serviços), igual ao
+// documento de referência — nunca por valor, senão a ordem pularia de ano
+// pra ano conforme o que pesa mais naquele PAC.
+const ORDEM_LABEL_TIPO_PLANO = ['Investimento', 'Materiais', 'Serviços'];
+function ordenarPorTipoPlano(porTipo) {
+  return porTipo.slice().sort((a, b) => ORDEM_LABEL_TIPO_PLANO.indexOf(a.label) - ORDEM_LABEL_TIPO_PLANO.indexOf(b.label));
+}
+function linhasTipoComTotal(porTipo, totalValor) {
+  const linhas = ordenarPorTipoPlano(porTipo).map(t => ({ valores: [t.label, fmtMoeda(t.valor), `${t.pct.toFixed(2)}%`] }));
+  linhas.push({ valores: ['Total Geral', fmtMoeda(totalValor), '100,00%'] });
+  return linhas;
+}
+function itemParaLinhaDetalhamento(i) {
+  return {
+    valores: [i.numero, i.setor, i.unidade, i.natureza, i.objeto, i.unidade_medida, i.quantidade, fmtMoeda(i.valor), i.prioridade, i.data_desejada_fmt],
+  };
+}
+
+async function gerarPdfPlanoAnual(dados, nomeGerador) {
+  const pdfDoc = await PDFDocument.create();
+  const regular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const negrito = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const logoImg = await carregarLogo(pdfDoc);
+  const w = new Escritor(pdfDoc, regular, negrito, logoImg);
+  const subtituloPagina = `Plano Anual de Contratações ${dados.dfd.ano_base}`;
+  const { plano, resumo, detalhamento, alinhamentos } = dados;
+
+  w.novaPagina();
+  w.cabecalho(subtituloPagina);
+  w.titulo(`Plano Anual de Contratações de ${dados.dfd.ano_base}`);
+  if (plano.status === 'fechado') {
+    w.paragrafo(`Plano Final — fechado em ${dataHojeBrDe(plano.fechado_em)} por ${plano.fechado_por_nome}.`, 10.5, VERDE_OK);
+  } else {
+    w.paragrafo('ESBOÇO — documento ainda não fechado. Números e texto podem mudar.', 11, VERMELHO_ESTOUROU);
+  }
+  w.paragrafo(`Gerado em ${dataHojeBr()} por ${nomeGerador}.`, 9, rgb(0.5, 0.5, 0.5));
+  w.espaco(4);
+
+  w.titulo('1. Apresentação');
+  plano.texto_apresentacao.split('\n\n').forEach(p => w.paragrafo(p));
+
+  w.titulo('2. Objetivo');
+  plano.texto_objetivo.split('\n\n').forEach(p => w.paragrafo(p));
+
+  w.titulo('3. Metodologia');
+  plano.texto_metodologia.split('\n\n').forEach(p => w.paragrafo(p));
+
+  w.titulo(`4. Perspectiva Orçamentária do PAC-${dados.dfd.ano_base}`);
+  w.paragrafo(`De acordo com os valores apurados, o PAC-${dados.dfd.ano_base} está estimado em ${fmtMoeda(resumo.total_valor)}, para ${resumo.total_itens} demanda(s).`);
+
+  w.subtitulo('Tabela 1 — Tipo de Contratação');
+  desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_TIPO_VALOR_PCT, linhasTipoComTotal(resumo.por_tipo, resumo.total_valor));
+  w.linha();
+
+  w.subtitulo('Tabela 2 — Novas Contratações');
+  w.camposLinha([
+    { label: 'Itens:', valor: `${resumo.novas.total_itens} (${resumo.novas.pct_do_geral.toFixed(1)}% do total)` },
+    { label: 'Valor:', valor: fmtMoeda(resumo.novas.total_valor) },
+  ]);
+  if (resumo.novas.total_itens) {
+    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_TIPO_VALOR_PCT, linhasTipoComTotal(resumo.novas.por_tipo, resumo.novas.total_valor));
+  } else {
+    w.paragrafo('Nenhuma nova contratação nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+  }
+  w.linha();
+
+  w.subtitulo('Tabela 3 — Manutenção de Contrato (Aditivos)');
+  w.camposLinha([
+    { label: 'Itens:', valor: `${resumo.manutencao.total_itens} (${resumo.manutencao.pct_do_geral.toFixed(1)}% do total)` },
+    { label: 'Valor:', valor: fmtMoeda(resumo.manutencao.total_valor) },
+  ]);
+  if (resumo.manutencao.total_itens) {
+    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_TIPO_VALOR_PCT, linhasTipoComTotal(resumo.manutencao.por_tipo, resumo.manutencao.total_valor));
+  } else {
+    w.paragrafo('Nenhuma manutenção de contrato (aditivo) nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+  }
+  w.linha();
+
+  w.subtitulo('Tabela 4 — Representatividade do Investimento');
+  if (resumo.representatividade_investimento.length) {
+    const linhasRepr = resumo.representatividade_investimento.map(r => ({
+      valores: [r.natureza, r.total_itens, fmtMoeda(r.valor), `${r.pct.toFixed(2)}%`],
+    }));
+    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_NATUREZA_QTD_VALOR_PCT, linhasRepr);
+  } else {
+    w.paragrafo('Nenhum item de Investimento.', 9, rgb(0.5, 0.5, 0.5));
+  }
+  w.linha();
+
+  w.titulo('5. Alinhamento aos Projetos Estratégicos');
+  if (alinhamentos.length) {
+    const linhasAlinh = alinhamentos.map(a => ({
+      valores: [a.objeto, a.tipo_contratacao, fmtMoeda(a.valor_estimado), a.perspectiva || '—', a.alinhamento || '—'],
+    }));
+    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_ALINHAMENTO, linhasAlinh);
+  } else {
+    w.paragrafo('Nenhuma contratação destacada para esta edição do Plano.', 10, rgb(0.5, 0.5, 0.5));
+  }
+
+  w.titulo('6. Disposições Finais');
+  plano.texto_disposicoes_finais.split('\n\n').forEach(p => w.paragrafo(p));
+
+  w.titulo('7. Anexos');
+
+  w.subtitulo('Anexo I — Resumo do Plano');
+  desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`,
+    COLS_NATUREZA_QTD_VALOR_PCT.map((c, i) => i === 0 ? { ...c, label: 'Tipo de Item' } : c),
+    [
+      ...ordenarPorTipoPlano(resumo.por_tipo).map(t => ({ valores: [t.label, t.total_itens, fmtMoeda(t.valor), `${t.pct.toFixed(2)}%`] })),
+      { valores: ['Total Geral', resumo.total_itens, fmtMoeda(resumo.total_valor), '100,00%'] },
+    ]);
+  w.linha();
+
+  w.subtitulo('Anexo II — Detalhamento do Plano Anual de Contratações');
+  if (detalhamento.imobilizado.length) {
+    w.subtitulo('1 — Ativo Imobilizado (Investimento)', AZUL_PAC);
+    detalhamento.imobilizado.forEach((grupo, i) => {
+      w.subtitulo(`1.${i + 1} — ${grupo.natureza}`);
+      desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_DETALHAMENTO, grupo.itens.map(itemParaLinhaDetalhamento));
+    });
+  } else {
+    w.paragrafo('Nenhum item de Investimento (Imobilizado) nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+  }
+
+  w.subtitulo('2 — Material', AZUL_PAC);
+  if (detalhamento.material.length) {
+    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_DETALHAMENTO, detalhamento.material.map(itemParaLinhaDetalhamento));
+  } else {
+    w.paragrafo('Nenhum item de Material nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+  }
+
+  w.subtitulo('3 — Serviço', AZUL_PAC);
+  if (detalhamento.servico.length) {
+    desenharTabela(w, negrito, regular, `${subtituloPagina} (continuação)`, COLS_DETALHAMENTO, detalhamento.servico.map(itemParaLinhaDetalhamento));
+  } else {
+    w.paragrafo('Nenhum item de Serviço nesta edição do Plano.', 9, rgb(0.5, 0.5, 0.5));
+  }
+
+  w.page.drawText('PAC — Departamento de Planejamento (DEPLA)', { x: MARGIN, y: MARGIN - 28, size: 8.5, font: regular, color: rgb(0.6, 0.6, 0.6) });
+  numerarPaginas(pdfDoc, regular);
+  const bytes = await pdfDoc.save();
+  return Buffer.from(bytes);
+}
+
+module.exports = { gerarPdfOrcamentoDfd, gerarPdfLancamentosDfd, gerarPdfPlanoAnual };

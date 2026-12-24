@@ -18,7 +18,7 @@ const crypto = require('crypto');
 // aguardadas, nunca podem derrubar a rota que as disparou (enfileirar() já
 // captura qualquer erro internamente).
 const mailer = require('../mailer');
-const { gerarPdfOrcamentoDfd, gerarPdfLancamentosDfd } = require('../pac-pdf');
+const { gerarPdfOrcamentoDfd, gerarPdfLancamentosDfd, gerarPdfPlanoAnual } = require('../pac-pdf');
 
 const router = express.Router();
 const pac = requireModulo('pac');
@@ -2241,6 +2241,317 @@ router.post('/api/pac/dfds/:id/reordenar-por-classificacao', pac, requireRotina(
   db.prepare(`UPDATE dfds SET reordenado_em = datetime('now') WHERE id = ?`).run(dfd.id);
   registrarLog(req, 'PAC', 'REORDENOU_POR_CLASSIFICACAO', `Reordenou o numero_pac do DFD "${dfd.titulo}" #${dfd.id} por classificação (${itens.length} itens)`);
   res.json({ ok: true, total_itens: itens.length });
+});
+
+// ── PAC: Plano Anual de Contratações (documento final) ──────────────────────
+// Pedido do Alex, 2026-12-24: nova aba abaixo de Consolidação. Enquanto o DFD
+// não chega a 'fechado', o Plano é um ESBOÇO — texto narrativo editável pelo
+// DEPLA, números sempre calculados AO VIVO a partir de dfd_itens (nunca
+// guardados como "indicador" separado — só mudam editando o PAC mesmo, regra
+// explícita do Alex). Quando o DFD finalmente fecha, libera "Fechar Plano"
+// (ação de uso único): congela texto+números+lista de itens num snapshot, pra
+// o documento final não se mexer mais nem se o DFD for reaberto depois.
+//
+// Mesmo filtro de item já usado em montarRelatorioOrcamentoDfd acima
+// (status_consolidacao != 'cancelado' AND natureza_consolidacao IS NOT NULL)
+// — por isso funciona tanto no esboço (DFD ainda em_consolidacao, nem todo
+// item finalizado) quanto depois de fechado (ali já são todos finalizados,
+// é pré-requisito pra chegar em 'fechado').
+
+function textoApresentacaoPadrao(ano) {
+  return `O Plano Anual de Contratações (PAC) é um dos principais instrumentos da governança em contratações da CeasaMinas, compreendendo as demandas a serem realizadas no exercício de ${ano}, relacionadas a bens, serviços ou investimentos.
+
+O Plano oferece uma visão ampla e estratégica das necessidades da Estatal, contribuindo para a transparência, eficiência e eficácia das compras e contratações, e auxiliando na mitigação de riscos de desperdício.
+
+O detalhamento das demandas do PAC oferece uma visão abrangente de todas as contratações pretendidas, descrevendo os itens, características específicas e demais informações pertinentes, garantindo uma gestão eficaz, transparente e alinhada à estratégia de longo prazo e ao plano de negócios da CeasaMinas.`;
+}
+function textoObjetivoPadrao(ano) {
+  return `O Plano Anual de Contratações consolida as contratações a serem realizadas ou prorrogadas no exercício de ${ano}, auxiliando a Diretoria Executiva na tomada de decisões.
+
+Com o levantamento prévio das demandas, a CeasaMinas passa a dispor de dados gerenciais que permitem ampliar compras compartilhadas entre os Departamentos, além de sinalizar ao mercado fornecedor suas pretensões, com antecedência, para participação nos certames licitatórios.
+
+É a partir do calendário de licitações construído com base neste Plano que se obtém maior previsibilidade na gestão, com cumprimento de prazos e melhor alocação da força de trabalho.`;
+}
+function textoMetodologiaPadrao(ano) {
+  return `A metodologia de elaboração do PAC da CeasaMinas segue um processo estruturado, iniciado com a elaboração do Documento de Formalização da Demanda (DFD) por cada Departamento.
+
+O levantamento identifica os compromissos já assumidos (contratos vigentes em ${ano}), as contratações de natureza contínua passíveis de renovação, e as necessidades de novas contratações de bens, serviços e investimentos demandadas pelos Departamentos, setores e Unidades da CeasaMinas.
+
+Após o levantamento, o Departamento de Planejamento utiliza como baliza o orçamento proposto para elaborar o Plano, sempre alinhado à estratégia de longo prazo e ao plano de negócios da empresa.`;
+}
+const TEXTO_DISPOSICOES_FINAIS_PADRAO = `A adesão da CeasaMinas ao Plano Anual de Contratações desempenha papel fundamental na governança e gestão estratégica dos recursos financeiros da empresa, antecipando necessidades e permitindo melhor planejamento de compras.
+
+O PAC emerge, assim, como instrumento essencial para guiar a CeasaMinas rumo à eficiência, conformidade e sucesso contínuo em suas contratações.`;
+
+function obterOuCriarPlanoAnual(dfdId, anoBase) {
+  let plano = db.prepare(`SELECT * FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+  if (!plano) {
+    const info = db.prepare(`
+      INSERT INTO pac_planos_anuais (dfd_id, texto_apresentacao, texto_objetivo, texto_metodologia, texto_disposicoes_finais)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(dfdId, textoApresentacaoPadrao(anoBase), textoObjetivoPadrao(anoBase), textoMetodologiaPadrao(anoBase), TEXTO_DISPOSICOES_FINAIS_PADRAO);
+    plano = db.prepare(`SELECT * FROM pac_planos_anuais WHERE id = ?`).get(info.lastInsertRowid);
+  }
+  return plano;
+}
+
+const MESES_ABREV_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function mesAnoBr(dataStr) {
+  if (!dataStr) return '—';
+  const d = new Date(`${dataStr}T00:00:00`);
+  if (isNaN(d.getTime())) return '—';
+  return `${MESES_ABREV_PT[d.getMonth()]}-${String(d.getFullYear()).slice(-2)}`;
+}
+
+// "Investimento" é como o documento de referência chama o tipo Imobilizado;
+// Material/Serviço no plural, igual ao resto do texto do documento.
+const LABEL_TIPO_PLANO = { Imobilizado: 'Investimento', Material: 'Materiais', 'Serviço': 'Serviços' };
+
+function calcularItensPlanoAnual(dfdId) {
+  const colTipo = colunaId('tipo'), colObjeto = colunaId('subitem'), colQtd = colunaId('quantidade'),
+        colUnid = colunaId('unidade_medida'), colValor = colunaId('valor_estimado'),
+        colPrio = colunaId('prioridade'), colData = colunaId('data_desejada'), colTipoContr = colunaId('dependencia');
+  const rows = db.prepare(`
+    SELECT di.id, di.natureza_consolidacao AS natureza, s.nome AS setor_nome, un.nome AS unidade_nome
+    FROM dfd_itens di
+    JOIN setores s ON s.id = di.setor_id
+    LEFT JOIN unidades un ON un.id = di.unidade_id
+    WHERE di.dfd_id = ? AND di.excluido_em IS NULL AND di.status_consolidacao != 'cancelado' AND di.natureza_consolidacao IS NOT NULL
+  `).all(dfdId);
+  const ids = rows.map(r => r.id);
+  const valoresPorItem = {};
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    db.prepare(`SELECT item_id, coluna_id, valor FROM dfd_itens_valores WHERE item_id IN (${ph})`).all(...ids)
+      .forEach(v => { (valoresPorItem[v.item_id] ??= {})[v.coluna_id] = v.valor; });
+  }
+  return rows.map(r => {
+    const v = valoresPorItem[r.id] || {};
+    return {
+      id: r.id,
+      setor: r.setor_nome, unidade: r.unidade_nome || '—', natureza: r.natureza,
+      tipo: colTipo ? (v[colTipo] || '—') : '—',
+      objeto: colObjeto ? (v[colObjeto] || '—') : '—',
+      quantidade: colQtd ? (v[colQtd] ?? '—') : '—',
+      unidade_medida: colUnid ? (v[colUnid] || '—') : '—',
+      valor: colValor ? (Number(v[colValor]) || 0) : 0,
+      prioridade: colPrio ? (v[colPrio] || '—') : '—',
+      data_desejada_fmt: colData ? mesAnoBr(v[colData]) : '—',
+      tipo_contratacao: colTipoContr ? (v[colTipoContr] || '—') : '—',
+    };
+  });
+}
+
+function agruparPorTipoPlanoAnual(itens) {
+  const totalGeral = itens.reduce((s, i) => s + i.valor, 0);
+  const porTipo = {};
+  itens.forEach(i => { (porTipo[i.tipo] ??= []).push(i); });
+  return Object.entries(porTipo).map(([tipo, lista]) => {
+    const valor = lista.reduce((s, i) => s + i.valor, 0);
+    return { tipo, label: LABEL_TIPO_PLANO[tipo] || tipo, total_itens: lista.length, valor, pct: totalGeral > 0 ? (valor / totalGeral) * 100 : 0 };
+  }).sort((a, b) => b.valor - a.valor);
+}
+
+function montarResumoPlanoAnual(itens) {
+  const totalItens = itens.length;
+  const totalValor = itens.reduce((s, i) => s + i.valor, 0);
+  const novasItens = itens.filter(i => i.tipo_contratacao === 'Nova Contratação');
+  const manutItens = itens.filter(i => i.tipo_contratacao === 'Aditivo');
+  const imobItens = itens.filter(i => i.tipo === 'Imobilizado');
+  const totalImob = imobItens.reduce((s, i) => s + i.valor, 0);
+  const porNatureza = {};
+  imobItens.forEach(i => { (porNatureza[i.natureza] ??= []).push(i); });
+  const representatividadeInvestimento = Object.entries(porNatureza).map(([natureza, lista]) => {
+    const valor = lista.reduce((s, i) => s + i.valor, 0);
+    return { natureza, total_itens: lista.length, valor, pct: totalImob > 0 ? (valor / totalImob) * 100 : 0 };
+  }).sort((a, b) => (NATUREZA_ORDEM[a.natureza] ?? 999) - (NATUREZA_ORDEM[b.natureza] ?? 999));
+
+  return {
+    total_itens: totalItens, total_valor: totalValor,
+    por_tipo: agruparPorTipoPlanoAnual(itens),
+    novas: {
+      total_itens: novasItens.length, total_valor: novasItens.reduce((s, i) => s + i.valor, 0),
+      pct_do_geral: totalItens > 0 ? (novasItens.length / totalItens) * 100 : 0, por_tipo: agruparPorTipoPlanoAnual(novasItens),
+    },
+    manutencao: {
+      total_itens: manutItens.length, total_valor: manutItens.reduce((s, i) => s + i.valor, 0),
+      pct_do_geral: totalItens > 0 ? (manutItens.length / totalItens) * 100 : 0, por_tipo: agruparPorTipoPlanoAnual(manutItens),
+    },
+    representatividade_investimento: representatividadeInvestimento,
+  };
+}
+
+// Numeração contínua 001, 002... na ordem de exibição (Imobilizado por
+// natureza → Material → Serviço) — é a numeração do PRÓPRIO documento
+// "Detalhamento", diferente de numero_pac (que é por setor, Momento 1).
+function montarDetalhamentoPlanoAnual(itens) {
+  const ordenarPorSetorObjeto = (a, b) => `${a.setor}|${a.objeto}`.localeCompare(`${b.setor}|${b.objeto}`);
+  const imobPorNatureza = {};
+  itens.filter(i => i.tipo === 'Imobilizado').forEach(i => { (imobPorNatureza[i.natureza] ??= []).push(i); });
+  const imobilizado = Object.entries(imobPorNatureza)
+    .sort(([a], [b]) => (NATUREZA_ORDEM[a] ?? 999) - (NATUREZA_ORDEM[b] ?? 999))
+    .map(([natureza, lista]) => ({ natureza, itens: lista.slice().sort(ordenarPorSetorObjeto) }));
+  const material = itens.filter(i => i.tipo === 'Material').slice().sort(ordenarPorSetorObjeto);
+  const servico = itens.filter(i => i.tipo === 'Serviço').slice().sort(ordenarPorSetorObjeto);
+
+  let seq = 0;
+  imobilizado.forEach(grupo => grupo.itens.forEach(i => { i.numero = String(++seq).padStart(3, '0'); }));
+  material.forEach(i => { i.numero = String(++seq).padStart(3, '0'); });
+  servico.forEach(i => { i.numero = String(++seq).padStart(3, '0'); });
+  return { imobilizado, material, servico };
+}
+
+function buscarAlinhamentosPlanoAnual(dfdId) {
+  const colObjeto = colunaId('subitem'), colValor = colunaId('valor_estimado'), colTipoContr = colunaId('dependencia');
+  const rows = db.prepare(`SELECT * FROM pac_plano_alinhamentos WHERE dfd_id = ? ORDER BY ordem ASC, id ASC`).all(dfdId);
+  return rows.map(r => {
+    const valoresItem = {};
+    db.prepare(`SELECT coluna_id, valor FROM dfd_itens_valores WHERE item_id = ?`).all(r.item_id)
+      .forEach(x => { valoresItem[x.coluna_id] = x.valor; });
+    return {
+      id: r.id, item_id: r.item_id,
+      objeto: colObjeto ? (valoresItem[colObjeto] || '—') : '—',
+      tipo_contratacao: colTipoContr ? (valoresItem[colTipoContr] || '—') : '—',
+      valor_estimado: colValor ? (Number(valoresItem[colValor]) || 0) : 0,
+      perspectiva: r.perspectiva || '', alinhamento: r.alinhamento || '',
+    };
+  });
+}
+
+function formatarPlanoAnualParaResposta(plano) {
+  const fechadoPor = plano.fechado_por ? db.prepare(`SELECT nome_completo, username FROM users WHERE id = ?`).get(plano.fechado_por) : null;
+  return {
+    id: plano.id, status: plano.status,
+    texto_apresentacao: plano.texto_apresentacao, texto_objetivo: plano.texto_objetivo,
+    texto_metodologia: plano.texto_metodologia, texto_disposicoes_finais: plano.texto_disposicoes_finais,
+    fechado_em: plano.fechado_em, fechado_por_nome: fechadoPor ? (fechadoPor.nome_completo || fechadoPor.username) : null,
+  };
+}
+
+// Fonte única dos dados pra tela E pro PDF (mesmo padrão de
+// montarRelatorioOrcamentoDfd/montarRelatorioLancamentosDfd acima). Depois de
+// fechado, os números/itens vêm do snapshot (congelado em "Fechar Plano"); o
+// texto narrativo continua lido de pac_planos_anuais mesmo fechado — não
+// muda mais porque a rota PUT de texto já bloqueia escrita nesse estado.
+function montarDadosPlanoAnual(dfdId) {
+  const dfd = db.prepare(`SELECT id, titulo, ano_base, status FROM dfds WHERE id = ?`).get(dfdId);
+  if (!dfd) return null;
+  const plano = obterOuCriarPlanoAnual(dfdId, dfd.ano_base);
+  const planoResp = formatarPlanoAnualParaResposta(plano);
+
+  if (plano.status === 'fechado' && plano.snapshot_json) {
+    const snap = JSON.parse(plano.snapshot_json);
+    return { dfd, plano: planoResp, alinhamentos: snap.alinhamentos, resumo: snap.resumo, detalhamento: snap.detalhamento };
+  }
+  const itens = calcularItensPlanoAnual(dfdId);
+  return {
+    dfd, plano: planoResp,
+    alinhamentos: buscarAlinhamentosPlanoAnual(dfdId),
+    resumo: montarResumoPlanoAnual(itens),
+    detalhamento: montarDetalhamentoPlanoAnual(itens),
+  };
+}
+
+router.get('/api/pac/dfds/:id/plano-anual', pac, requireRotinaPac('ver'), (req, res) => {
+  const dados = montarDadosPlanoAnual(req.params.id);
+  if (!dados) return res.status(404).json({ error: 'DFD não encontrado' });
+  res.json(dados);
+});
+
+router.put('/api/pac/dfds/:id/plano-anual', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
+  const dfdId = Number(req.params.id);
+  const plano = db.prepare(`SELECT id, status FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+  if (!plano) return res.status(404).json({ error: 'Plano ainda não foi iniciado para este DFD.' });
+  if (plano.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado — o texto não pode mais ser alterado.' });
+  const { texto_apresentacao, texto_objetivo, texto_metodologia, texto_disposicoes_finais } = req.body || {};
+  db.prepare(`
+    UPDATE pac_planos_anuais SET texto_apresentacao = ?, texto_objetivo = ?, texto_metodologia = ?, texto_disposicoes_finais = ?, atualizado_em = datetime('now')
+    WHERE id = ?
+  `).run(
+    texto_apresentacao != null ? String(texto_apresentacao) : null,
+    texto_objetivo != null ? String(texto_objetivo) : null,
+    texto_metodologia != null ? String(texto_metodologia) : null,
+    texto_disposicoes_finais != null ? String(texto_disposicoes_finais) : null,
+    plano.id,
+  );
+  registrarLog(req, 'PAC', 'EDITOU_TEXTO_PLANO_ANUAL', `Editou o texto do Plano Anual do DFD #${dfdId}`);
+  res.json({ ok: true });
+});
+
+router.post('/api/pac/dfds/:id/plano-anual/alinhamentos', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
+  const dfdId = Number(req.params.id);
+  const plano = db.prepare(`SELECT status FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+  if (plano?.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado.' });
+  const { item_id, perspectiva, alinhamento } = req.body || {};
+  const item = db.prepare(`SELECT id FROM dfd_itens WHERE id = ? AND dfd_id = ? AND excluido_em IS NULL`).get(item_id, dfdId);
+  if (!item) return res.status(400).json({ error: 'Item inválido para este DFD.' });
+  const maxOrdem = db.prepare(`SELECT COALESCE(MAX(ordem), 0) AS m FROM pac_plano_alinhamentos WHERE dfd_id = ?`).get(dfdId).m;
+  const info = db.prepare(`INSERT INTO pac_plano_alinhamentos (dfd_id, item_id, perspectiva, alinhamento, ordem) VALUES (?, ?, ?, ?, ?)`)
+    .run(dfdId, item_id, perspectiva ? String(perspectiva).trim() : null, alinhamento ? String(alinhamento).trim() : null, maxOrdem + 1);
+  registrarLog(req, 'PAC', 'INCLUIU_ALINHAMENTO_PLANO_ANUAL', `Incluiu linha de alinhamento estratégico no Plano Anual do DFD #${dfdId}`);
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+
+router.put('/api/pac/dfds/:id/plano-anual/alinhamentos/:alinhamentoId', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
+  const dfdId = Number(req.params.id);
+  const plano = db.prepare(`SELECT status FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+  if (plano?.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado.' });
+  const row = db.prepare(`SELECT id FROM pac_plano_alinhamentos WHERE id = ? AND dfd_id = ?`).get(req.params.alinhamentoId, dfdId);
+  if (!row) return res.status(404).json({ error: 'Linha não encontrada.' });
+  const { perspectiva, alinhamento } = req.body || {};
+  db.prepare(`UPDATE pac_plano_alinhamentos SET perspectiva = ?, alinhamento = ? WHERE id = ?`)
+    .run(perspectiva ? String(perspectiva).trim() : null, alinhamento ? String(alinhamento).trim() : null, row.id);
+  res.json({ ok: true });
+});
+
+router.delete('/api/pac/dfds/:id/plano-anual/alinhamentos/:alinhamentoId', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
+  const dfdId = Number(req.params.id);
+  const plano = db.prepare(`SELECT status FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+  if (plano?.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado.' });
+  db.prepare(`DELETE FROM pac_plano_alinhamentos WHERE id = ? AND dfd_id = ?`).run(req.params.alinhamentoId, dfdId);
+  res.json({ ok: true });
+});
+
+// Ação de uso único — exige dfds.status='fechado' (PAC finalizado). Congela
+// texto+números+lista de itens num snapshot_json; dali em diante a rota GET
+// acima serve sempre esse snapshot, nunca mais recalcula ao vivo.
+router.post('/api/pac/dfds/:id/plano-anual/fechar', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
+  const dfdId = Number(req.params.id);
+  const dfd = db.prepare(`SELECT id, status, titulo, ano_base FROM dfds WHERE id = ?`).get(dfdId);
+  if (!dfd) return res.status(404).json({ error: 'DFD não encontrado' });
+  if (dfd.status !== 'fechado') return res.status(409).json({ error: 'Só é possível fechar o Plano depois que o DFD for finalizado (fechado).' });
+  const plano = db.prepare(`SELECT * FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+  if (!plano) return res.status(404).json({ error: 'Plano ainda não foi iniciado para este DFD.' });
+  if (plano.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado.' });
+
+  const itens = calcularItensPlanoAnual(dfdId);
+  const snapshot = {
+    resumo: montarResumoPlanoAnual(itens),
+    detalhamento: montarDetalhamentoPlanoAnual(itens),
+    alinhamentos: buscarAlinhamentosPlanoAnual(dfdId),
+  };
+  db.prepare(`
+    UPDATE pac_planos_anuais SET status = 'fechado', snapshot_json = ?, fechado_por = ?, fechado_em = datetime('now'), atualizado_em = datetime('now')
+    WHERE id = ?
+  `).run(JSON.stringify(snapshot), req.user.user_id, plano.id);
+  registrarLog(req, 'PAC', 'FECHOU_PLANO_ANUAL', `Fechou o Plano Anual de Contratações do DFD "${dfd.titulo}" #${dfd.id} (${dfd.ano_base})`);
+  res.json({ ok: true });
+});
+
+router.get('/api/pac/dfds/:id/plano-anual/pdf', pac, requireRotinaPac('ver'), async (req, res) => {
+  const dados = montarDadosPlanoAnual(req.params.id);
+  if (!dados) return res.status(404).json({ error: 'DFD não encontrado' });
+  try {
+    const nomeGerador = req.user.nome_completo || req.user.username;
+    const pdfBuffer = await gerarPdfPlanoAnual(dados, nomeGerador);
+    registrarLog(req, 'PAC', 'GEROU_PDF_PLANO_ANUAL', `Gerou o PDF do Plano Anual de Contratações do DFD #${dados.dfd.id} (${dados.plano.status})`);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="plano-anual-contratacoes-${dados.dfd.ano_base}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (e) {
+    console.error('[pac] erro gerando PDF do Plano Anual:', e);
+    res.status(500).json({ error: 'Erro ao gerar o PDF.' });
+  }
 });
 
 const STATUS_EXECUCAO_VALIDOS = new Set([
