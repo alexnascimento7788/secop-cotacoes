@@ -1213,6 +1213,53 @@ function setupDb() {
       FOREIGN KEY (orcamento_id) REFERENCES orcamentos(id) ON DELETE CASCADE
     );
 
+    -- Plano Anual de Contratações (documento final do PAC) — pedido do Alex,
+    -- 2026-12-24: "aba abaixo de consolidação... enquanto o pac está em
+    -- consolidação ele é visto somente como esboço, quando o pac é finalizado
+    -- ele tem a opção de fechar plano". 1 linha por DFD (UNIQUE): guarda só o
+    -- TEXTO narrativo digitado pelo DEPLA (Apresentação/Objetivo/Metodologia/
+    -- Disposições Finais) — os números (tabelas de perspectiva orçamentária,
+    -- detalhamento dos itens) NUNCA ficam aqui, são sempre calculados ao vivo
+    -- a partir de dfd_itens (ver montarDadosPlanoAnual em routes/pac.js),
+    -- porque só podem mudar editando o PAC mesmo ("somente podem ser alterado
+    -- no pac o que muda matematica" — pedido literal do Alex). status
+    -- 'esboco'→'fechado' é ação de uso único (POST .../plano-anual/fechar,
+    -- só permitida com dfds.status='fechado'); ao fechar, congela tudo
+    -- (textos + números + lista de itens) em snapshot_json, pra sobreviver
+    -- mesmo se o DFD for reaberto depois (senha mestra) e os itens mudarem.
+    CREATE TABLE IF NOT EXISTS pac_planos_anuais (
+      id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+      dfd_id                    INTEGER NOT NULL UNIQUE,
+      texto_apresentacao        TEXT,
+      texto_objetivo            TEXT,
+      texto_metodologia         TEXT,
+      texto_disposicoes_finais  TEXT,
+      status                    TEXT NOT NULL DEFAULT 'esboco',
+      snapshot_json             TEXT,
+      fechado_por               INTEGER REFERENCES users(id),
+      fechado_em                DATETIME,
+      criado_em                 DATETIME DEFAULT CURRENT_TIMESTAMP,
+      atualizado_em             DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (dfd_id) REFERENCES dfds(id) ON DELETE CASCADE
+    );
+
+    -- Tabela "Alinhamento aos Projetos Estratégicos" do Plano Anual — curadoria
+    -- manual do DEPLA (destaque de algumas contratações), NÃO é um relatório
+    -- automático. item_id amarra no item de verdade do PAC (Objeto/Tipo/Valor
+    -- sempre lidos de lá ao vivo — de novo, números só mudam no PAC);
+    -- perspectiva/alinhamento são só texto, exclusivos deste documento.
+    CREATE TABLE IF NOT EXISTS pac_plano_alinhamentos (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      dfd_id       INTEGER NOT NULL,
+      item_id      INTEGER NOT NULL,
+      perspectiva  TEXT,
+      alinhamento  TEXT,
+      ordem        INTEGER NOT NULL DEFAULT 0,
+      criado_em    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (dfd_id) REFERENCES dfds(id) ON DELETE CASCADE,
+      FOREIGN KEY (item_id) REFERENCES dfd_itens(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS pac_solicitacoes (
       id                    INTEGER PRIMARY KEY AUTOINCREMENT,
       dfd_id                INTEGER NOT NULL,

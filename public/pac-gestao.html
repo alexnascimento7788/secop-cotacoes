@@ -233,6 +233,19 @@
     [data-theme="dark"] tr.consol-linha.st-finalizado td { background: rgba(74,222,128,.12); }
     .consol-obs-input { width: 100%; min-width: 140px; border: 1px solid transparent; background: transparent; font-size: 12.5px; padding: 4px 6px; border-radius: 4px; }
     .consol-obs-input:hover, .consol-obs-input:focus { border-color: var(--cinza-b); background: var(--surface); }
+
+    /* Plano Anual de Contratação — esboço (laranja, chama atenção, pode
+       mudar) vs fechado (verde, definitivo) — mesmo par de cores já usado em
+       .badge-analise/.pac-fin-badge acima, só em formato de faixa cheia. */
+    .plano-aviso { padding: 10px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; margin: 10px 0 16px; background: #fef9c3; color: #854d0e; border: 1px solid #f5e18c; }
+    .plano-aviso-ok { background: rgba(21,128,61,.12); color: #15803d; border-color: rgba(21,128,61,.3); }
+    [data-theme="dark"] .plano-aviso { background: rgba(253,224,71,.10); color: #fde047; border-color: rgba(253,224,71,.25); }
+    [data-theme="dark"] .plano-aviso-ok { background: rgba(74,222,128,.12); color: #4ade80; border-color: rgba(74,222,128,.3); }
+    #plano-detalhe textarea { font-family: inherit; font-size: 13px; line-height: 1.5; padding: 10px 12px; border: 1px solid var(--cinza-b); border-radius: 8px; background: var(--surface); color: var(--text); resize: vertical; }
+    #plano-detalhe textarea:disabled { opacity: .75; background: var(--surface-2); resize: none; }
+    .plano-resumo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 10px 0 18px; }
+    .plano-resumo-tabela { font-size: 12.5px; }
+    .plano-resumo-tabela th, .plano-resumo-tabela td { padding: 5px 8px; }
   </style>
 </head>
 <body data-modulo="pac" data-rotina="pac-gestao">
@@ -261,6 +274,7 @@
         </summary>
         <a href="pac-gestao.html#acompanhamento" class="nav-item pac-nav-sub" data-tab="acompanhamento">Acompanhamento</a>
         <a href="pac-gestao.html#consolidacao" class="nav-item pac-nav-sub2" data-tab="consolidacao">Consolidação</a>
+        <a href="pac-gestao.html#plano-anual" class="nav-item pac-nav-sub2" data-tab="plano-anual">Plano Anual</a>
         <details class="pac-nav-galho" id="nav-administracao-galho" open>
           <summary>Administração <svg class="pac-nav-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></summary>
           <a href="pac-gestao.html#dfds" class="nav-item pac-nav-sub2" data-tab="dfds">DFDs</a>
@@ -520,6 +534,109 @@
               Em breve.
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══ Plano Anual de Contratação (documento final do PAC) ═══ -->
+    <div id="pane-plano-anual" class="pac-pane">
+      <div id="plano-lista">
+        <div class="pac-card">
+          <div class="pac-card-title">Plano Anual de Contratação</div>
+          <p class="text-muted" style="font-size:12.5px;margin-bottom:14px;">
+            Documento final do PAC — texto narrativo editável enquanto o Plano não é fechado (esboço);
+            números e itens vêm sempre da Consolidação. Disponível a partir do início da Consolidação.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Código</th><th>Título</th><th>Ano</th><th>Status do PAC</th><th>Plano</th><th></th></tr></thead>
+              <tbody id="plano-tbody"><tr><td colspan="6" style="padding:20px;text-align:center;color:var(--text-subtle);">Carregando...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="plano-detalhe" style="display:none;">
+        <button class="btn btn-secondary btn-sm" onclick="fecharPlanoAnualDetalhe()" style="margin-bottom:14px;">← Voltar</button>
+        <div class="pac-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div class="pac-card-title" id="plano-det-titulo" style="margin-bottom:2px;">—</div>
+              <div class="text-muted" id="plano-det-sub" style="font-size:12.5px;"></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="gerarPdfPlanoAnual()">📄 Gerar PDF</button>
+              <button type="button" class="btn btn-primary" id="plano-btn-salvar-textos" onclick="salvarTextosPlanoAnual()" style="display:none;">💾 Salvar textos</button>
+              <button type="button" class="btn btn-roxo" id="plano-btn-fechar" onclick="confirmarFecharPlanoAnual()" style="display:none;">🔒 Fechar Plano</button>
+            </div>
+          </div>
+
+          <div id="plano-aviso-esboco" class="plano-aviso" style="display:none;">
+            ⚠️ <strong>Esboço</strong> — este Plano ainda não foi fechado. O texto abaixo pode ser editado livremente; os números vêm sempre da Consolidação e só mudam lá.
+          </div>
+          <div id="plano-aviso-pronto-fechar" class="plano-aviso plano-aviso-ok" style="display:none;">
+            ✅ O DFD já foi fechado — quando o texto estiver pronto, use "🔒 Fechar Plano" para gerar a versão final (ação de uso único, congela tudo).
+          </div>
+          <div id="plano-aviso-fechado" class="plano-aviso plano-aviso-ok" style="display:none;">
+            🔒 <strong>Plano Final</strong> — fechado em <span id="plano-fechado-quando"></span> por <span id="plano-fechado-por"></span>. Não pode mais ser alterado.
+          </div>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:20px;">1. Apresentação</div>
+          <textarea id="plano-texto-apresentacao" rows="6" style="width:100%;"></textarea>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:16px;">2. Objetivo</div>
+          <textarea id="plano-texto-objetivo" rows="5" style="width:100%;"></textarea>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:16px;">3. Metodologia</div>
+          <textarea id="plano-texto-metodologia" rows="5" style="width:100%;"></textarea>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:20px;">4. Perspectiva Orçamentária do PAC-<span id="plano-ano-perspectiva"></span></div>
+          <div id="plano-resumo-numeros"></div>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:20px;display:flex;justify-content:space-between;align-items:center;">
+            <span>5. Alinhamento aos Projetos Estratégicos</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="plano-btn-add-alinhamento" onclick="abrirModalAlinhamento()" style="display:none;">+ Adicionar linha</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Objeto</th><th>Tipo</th><th>Valor Estimado</th><th>Perspectiva</th><th>Alinhamento Estratégico</th><th></th></tr></thead>
+              <tbody id="plano-alinhamentos-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:20px;">6. Disposições Finais</div>
+          <textarea id="plano-texto-disposicoes" rows="4" style="width:100%;"></textarea>
+
+          <div class="pac-card-title" style="font-size:14px;margin-top:20px;">7. Anexos</div>
+          <p class="text-muted" style="font-size:12.5px;">O resumo por tipo e o detalhamento completo (todos os itens, agrupados) saem no PDF gerado. Aqui embaixo fica só a contagem total.</p>
+          <div id="plano-anexo-resumo"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Adicionar/editar linha de "Alinhamento aos Projetos Estratégicos" do
+         Plano Anual — Objeto/Tipo/Valor vêm do item real do PAC (escolhido
+         no select, nunca digitados aqui — número só muda na Consolidação);
+         Perspectiva/Alinhamento são texto livre, exclusivos deste documento. -->
+    <div class="modal-overlay" id="modal-alinhamento-plano">
+      <div class="modal-box" style="max-width:520px;">
+        <h3 id="alinhamento-plano-titulo">Alinhamento aos Projetos Estratégicos</h3>
+        <div class="form-group">
+          <label>Item do PAC</label>
+          <select id="alinhamento-plano-item"></select>
+        </div>
+        <div class="form-group">
+          <label>Perspectiva (ex.: Cliente e Sociedade, Financeira...)</label>
+          <input type="text" id="alinhamento-plano-perspectiva" placeholder="Perspectiva do mapa estratégico">
+        </div>
+        <div class="form-group">
+          <label>Alinhamento Estratégico</label>
+          <textarea id="alinhamento-plano-alinhamento" rows="3" style="width:100%;" placeholder="Com qual objetivo estratégico esta contratação se alinha"></textarea>
+        </div>
+        <div id="alinhamento-plano-msg" style="font-size:12.5px;font-weight:600;color:#c0392b;min-height:16px;"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" onclick="fecharModalAlinhamento()">Cancelar</button>
+          <button type="button" class="btn btn-primary" onclick="confirmarSalvarAlinhamento()">Salvar</button>
         </div>
       </div>
     </div>

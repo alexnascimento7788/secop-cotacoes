@@ -57,7 +57,7 @@ function ordenarDfdsPorStatus(lista) {
     b.ano_base - a.ano_base || b.id - a.id);
 }
 
-const ABAS_PAC_VALIDAS = new Set(['acompanhamento', 'consolidacao', 'dfds', 'solicitacoes', 'setores', 'parametros', 'orcamentos', 'pedidos']);
+const ABAS_PAC_VALIDAS = new Set(['acompanhamento', 'consolidacao', 'plano-anual', 'dfds', 'solicitacoes', 'setores', 'parametros', 'orcamentos', 'pedidos']);
 
 document.addEventListener('DOMContentLoaded', async () => {
   // Navegação agora mora na sidebar (galho "Gestão" em árvore, ver
@@ -101,6 +101,7 @@ function mudarAbaPac(aba) {
   if (aba === 'orcamentos') carregarOrcamentosLista();
   if (aba === 'pedidos') carregarPedidos();
   if (aba === 'consolidacao') carregarConsolidacaoLista();
+  if (aba === 'plano-anual') carregarPlanoAnualLista();
   if (aba === 'solicitacoes') carregarSolicitacoes();
   if (aba === 'acompanhamento') mostrarListaAcompanhamento();
   // Bug real achado pelo Alex, 2026-09-15: clicar em "DFDs" na sidebar não
@@ -2395,6 +2396,249 @@ function abrirRelatorioDfd() {
 
 function fecharRelatorioDfd() {
   document.getElementById('modal-relatorio-dfd').classList.remove('open');
+}
+
+// ── PAC: Plano Anual de Contratação (documento final) ───────────────────────
+// Pedido do Alex, 2026-12-24: aba abaixo de Consolidação. Esboço enquanto o
+// Plano não é fechado (texto editável, números sempre ao vivo da
+// Consolidação — ver GET .../plano-anual em routes/pac.js); "Fechar Plano"
+// só libera quando o DFD já está 'fechado', e é ação de uso único (congela
+// tudo no servidor, a tela só reflete o que voltar).
+
+async function carregarPlanoAnualLista() {
+  document.getElementById('plano-lista').style.display = 'block';
+  document.getElementById('plano-detalhe').style.display = 'none';
+  if (!_dfds.length) await carregarDfds();
+  // Mesmo universo de "em Consolidação" de carregarConsolidacaoLista, mais
+  // 'fechado' — o Plano continua acessível (pra fechar/consultar) depois que
+  // o DFD some da tela de Consolidação.
+  const elegiveis = _dfds.filter(d => ['em_consolidacao', 'consolidado', 'fechado'].includes(d.status));
+  const tbody = document.getElementById('plano-tbody');
+  if (!elegiveis.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="padding:20px;text-align:center;color:var(--text-subtle);">Nenhum DFD em Consolidação (ou já fechado) ainda.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = `<tr><td colspan="6" style="padding:20px;text-align:center;color:var(--text-subtle);">Carregando...</td></tr>`;
+  const linhas = await Promise.all(elegiveis.map(async d => {
+    const res = await fetch(`/api/pac/dfds/${d.id}/plano-anual`);
+    return { dfd: d, info: res.ok ? await res.json() : null };
+  }));
+  tbody.innerHTML = linhas.map(({ dfd, info }) => `
+    <tr>
+      <td><strong>${codigoDfd(dfd)}</strong></td>
+      <td>${dfd.titulo}</td>
+      <td>${dfd.ano_base}</td>
+      <td>${badgeStatusDfd(dfd.status)}</td>
+      <td>${info?.plano?.status === 'fechado' ? '<span class="badge badge-fechado">🔒 Plano Final</span>' : '<span class="badge badge-analise">Esboço</span>'}</td>
+      <td style="text-align:right;white-space:nowrap;">
+        <button class="btn btn-secondary btn-sm" onclick="abrirPlanoAnualDetalhe(${dfd.id},'${(dfd.titulo || '').replace(/'/g, "\\'")}',${dfd.ano_base})">Abrir</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+let _planoDfdId = null;
+let _planoDados = null; // cache do último GET .../plano-anual
+
+async function abrirPlanoAnualDetalhe(dfdId, titulo, anoBase) {
+  _planoDfdId = dfdId;
+  document.getElementById('plano-lista').style.display = 'none';
+  document.getElementById('plano-detalhe').style.display = 'block';
+  document.getElementById('plano-det-titulo').textContent = `${codigoDfd({ id: dfdId, ano_base: anoBase })} — ${titulo}`;
+  document.getElementById('plano-det-sub').textContent = 'Carregando...';
+  await recarregarPlanoAnualDetalhe();
+}
+
+function fecharPlanoAnualDetalhe() {
+  _planoDfdId = null; _planoDados = null;
+  document.getElementById('plano-lista').style.display = 'block';
+  document.getElementById('plano-detalhe').style.display = 'none';
+  carregarPlanoAnualLista();
+}
+
+async function recarregarPlanoAnualDetalhe() {
+  if (!_planoDfdId) return;
+  const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual`);
+  if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao carregar o Plano Anual.'); return; }
+  _planoDados = await res.json();
+  renderPlanoAnualDetalhe();
+}
+
+function renderPlanoAnualDetalhe() {
+  const d = _planoDados;
+  const fechado = d.plano.status === 'fechado';
+  document.getElementById('plano-det-sub').textContent = `Plano Anual de Contratações de ${d.dfd.ano_base} — ${fechado ? 'Plano Final' : 'Esboço'}`;
+  document.getElementById('plano-ano-perspectiva').textContent = d.dfd.ano_base;
+
+  document.getElementById('plano-aviso-esboco').style.display = !fechado ? 'block' : 'none';
+  document.getElementById('plano-aviso-pronto-fechar').style.display = (!fechado && d.dfd.status === 'fechado') ? 'block' : 'none';
+  document.getElementById('plano-aviso-fechado').style.display = fechado ? 'block' : 'none';
+  if (fechado) {
+    document.getElementById('plano-fechado-quando').textContent = fmtBrData(d.plano.fechado_em);
+    document.getElementById('plano-fechado-por').textContent = d.plano.fechado_por_nome || '—';
+  }
+
+  document.getElementById('plano-btn-salvar-textos').style.display = fechado ? 'none' : '';
+  document.getElementById('plano-btn-fechar').style.display = (!fechado && d.dfd.status === 'fechado') ? '' : 'none';
+  document.getElementById('plano-btn-add-alinhamento').style.display = fechado ? 'none' : '';
+
+  document.getElementById('plano-texto-apresentacao').value = d.plano.texto_apresentacao || '';
+  document.getElementById('plano-texto-objetivo').value = d.plano.texto_objetivo || '';
+  document.getElementById('plano-texto-metodologia').value = d.plano.texto_metodologia || '';
+  document.getElementById('plano-texto-disposicoes').value = d.plano.texto_disposicoes_finais || '';
+  ['apresentacao', 'objetivo', 'metodologia', 'disposicoes'].forEach(campo => {
+    document.getElementById(`plano-texto-${campo}`).disabled = fechado;
+  });
+
+  renderResumoPlanoAnual(d.resumo);
+  renderAlinhamentosPlanoAnual(d.alinhamentos, fechado);
+
+  document.getElementById('plano-anexo-resumo').innerHTML = `
+    <p style="font-size:13px;">Total de itens no Plano: <strong>${d.resumo.total_itens}</strong> —
+    Valor total estimado: <strong>${fmtMoeda(d.resumo.total_valor)}</strong></p>`;
+}
+
+function renderResumoPlanoAnual(resumo) {
+  const linhaTipo = t => `<tr><td>${t.label}</td><td>${t.total_itens}</td><td>${fmtMoeda(t.valor)}</td><td>${t.pct.toFixed(1)}%</td></tr>`;
+  const tabela = (titulo, totalItens, totalValor, porTipo) => `
+    <div>
+      <p style="font-weight:700;font-size:13px;margin-bottom:6px;">${titulo} — ${totalItens} item(ns), ${fmtMoeda(totalValor)}</p>
+      <table class="plano-resumo-tabela"><thead><tr><th>Tipo</th><th>Qtd.</th><th>Valor</th><th>%</th></tr></thead>
+        <tbody>${porTipo.map(linhaTipo).join('') || '<tr><td colspan="4" class="text-muted">Nenhum item.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+  let html = '<div class="plano-resumo-grid">';
+  html += tabela('Tipo de Contratação (total)', resumo.total_itens, resumo.total_valor, resumo.por_tipo);
+  html += tabela(`Novas Contratações (${resumo.novas.pct_do_geral.toFixed(1)}% do total)`, resumo.novas.total_itens, resumo.novas.total_valor, resumo.novas.por_tipo);
+  html += tabela(`Manutenção / Aditivos (${resumo.manutencao.pct_do_geral.toFixed(1)}% do total)`, resumo.manutencao.total_itens, resumo.manutencao.total_valor, resumo.manutencao.por_tipo);
+  html += '</div>';
+  if (resumo.representatividade_investimento.length) {
+    html += `<p style="font-weight:700;font-size:13px;margin:14px 0 6px;">Representatividade do Investimento</p>
+      <table class="plano-resumo-tabela" style="max-width:520px;"><thead><tr><th>Natureza</th><th>Qtd.</th><th>Valor</th><th>%</th></tr></thead>
+        <tbody>${resumo.representatividade_investimento.map(n => `<tr><td>${n.natureza}</td><td>${n.total_itens}</td><td>${fmtMoeda(n.valor)}</td><td>${n.pct.toFixed(1)}%</td></tr>`).join('')}</tbody>
+      </table>`;
+  }
+  document.getElementById('plano-resumo-numeros').innerHTML = html;
+}
+
+function renderAlinhamentosPlanoAnual(lista, fechado) {
+  const tbody = document.getElementById('plano-alinhamentos-tbody');
+  tbody.innerHTML = lista.map(a => `
+    <tr>
+      <td>${a.objeto}</td>
+      <td>${a.tipo_contratacao}</td>
+      <td>${fmtMoeda(a.valor_estimado)}</td>
+      <td>${a.perspectiva || '—'}</td>
+      <td>${a.alinhamento || '—'}</td>
+      <td style="white-space:nowrap;">
+        ${fechado ? '' : `<button class="btn btn-secondary btn-sm" onclick="abrirModalAlinhamento(${a.id})" title="Editar">✎</button>
+          <button class="btn btn-secondary btn-sm" onclick="excluirAlinhamentoPlano(${a.id})" title="Excluir">🗑</button>`}
+      </td>
+    </tr>
+  `).join('') || `<tr><td colspan="6" style="padding:14px;text-align:center;color:var(--text-subtle);">Nenhuma contratação destacada ainda.</td></tr>`;
+}
+
+async function salvarTextosPlanoAnual() {
+  if (!_planoDfdId) return;
+  const body = {
+    texto_apresentacao: document.getElementById('plano-texto-apresentacao').value,
+    texto_objetivo: document.getElementById('plano-texto-objetivo').value,
+    texto_metodologia: document.getElementById('plano-texto-metodologia').value,
+    texto_disposicoes_finais: document.getElementById('plano-texto-disposicoes').value,
+  };
+  const btn = document.getElementById('plano-btn-salvar-textos');
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao salvar o texto.'); return; }
+    Object.assign(_planoDados.plano, body);
+    toast('Texto salvo.', 'success');
+  } finally { btn.disabled = false; }
+}
+
+async function confirmarFecharPlanoAnual() {
+  if (!_planoDfdId) return;
+  if (!confirm('Fechar este Plano gera a versão FINAL — texto e números ficam congelados (ação de uso único, não dá pra desfazer). Confirma?')) return;
+  const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual/fechar`, { method: 'POST' });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao fechar o Plano.'); return; }
+  toast('Plano fechado — versão final gerada.', 'success');
+  await recarregarPlanoAnualDetalhe();
+}
+
+function gerarPdfPlanoAnual() {
+  if (!_planoDfdId) return;
+  fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual/pdf`)
+    .then(async res => {
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Erro ao gerar PDF'); }
+      return res.blob();
+    })
+    .then(blob => window.open(URL.createObjectURL(blob), '_blank'))
+    .catch(e => toast('Erro: ' + e.message, 'error'));
+}
+
+// ── Modal "Adicionar/editar linha de Alinhamento Estratégico" ───────────────
+// Objeto/Tipo/Valor sempre vêm do item de verdade (select) — nunca digitados
+// aqui, só Perspectiva/Alinhamento são texto livre.
+let _alinhamentoEditId = null;
+async function abrirModalAlinhamento(id) {
+  _alinhamentoEditId = id || null;
+  document.getElementById('alinhamento-plano-titulo').textContent = id ? 'Editar Alinhamento' : 'Adicionar Alinhamento';
+  document.getElementById('alinhamento-plano-msg').textContent = '';
+  const selectItem = document.getElementById('alinhamento-plano-item');
+  document.getElementById('alinhamento-plano-perspectiva').value = '';
+  document.getElementById('alinhamento-plano-alinhamento').value = '';
+
+  if (id) {
+    const a = _planoDados.alinhamentos.find(x => x.id === id);
+    selectItem.innerHTML = a ? `<option value="${a.item_id}" selected>${a.objeto}</option>` : '';
+    selectItem.disabled = true; // editar não troca de item, só perspectiva/alinhamento
+    if (a) {
+      document.getElementById('alinhamento-plano-perspectiva').value = a.perspectiva || '';
+      document.getElementById('alinhamento-plano-alinhamento').value = a.alinhamento || '';
+    }
+  } else {
+    selectItem.disabled = false;
+    selectItem.innerHTML = '<option value="">Carregando itens...</option>';
+    const res = await fetch(`/api/pac/dfds/${_planoDfdId}/consolidado`);
+    const info = res.ok ? await res.json() : { itens: [] };
+    const colObjeto = colunaId('subitem');
+    const itensClassificados = (info.itens || []).filter(i => i.status_consolidacao !== 'cancelado' && i.natureza_consolidacao);
+    selectItem.innerHTML = '<option value="">Selecione...</option>' +
+      itensClassificados.map(i => `<option value="${i.id}">${(colObjeto && i.valores?.[colObjeto]) || ('Item #' + i.id)} — ${i.setor_nome}</option>`).join('');
+  }
+  document.getElementById('modal-alinhamento-plano').classList.add('open');
+}
+
+function fecharModalAlinhamento() {
+  document.getElementById('modal-alinhamento-plano').classList.remove('open');
+}
+
+async function confirmarSalvarAlinhamento() {
+  const itemId = document.getElementById('alinhamento-plano-item').value;
+  const perspectiva = document.getElementById('alinhamento-plano-perspectiva').value.trim();
+  const alinhamento = document.getElementById('alinhamento-plano-alinhamento').value.trim();
+  const msg = document.getElementById('alinhamento-plano-msg');
+  if (!itemId) { msg.textContent = 'Escolha o item do PAC.'; return; }
+  const url = _alinhamentoEditId
+    ? `/api/pac/dfds/${_planoDfdId}/plano-anual/alinhamentos/${_alinhamentoEditId}`
+    : `/api/pac/dfds/${_planoDfdId}/plano-anual/alinhamentos`;
+  const res = await fetch(url, {
+    method: _alinhamentoEditId ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ item_id: Number(itemId), perspectiva, alinhamento }),
+  });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); msg.textContent = e.error || 'Erro ao salvar.'; return; }
+  fecharModalAlinhamento();
+  await recarregarPlanoAnualDetalhe();
+}
+
+async function excluirAlinhamentoPlano(id) {
+  if (!confirm('Excluir esta linha de alinhamento?')) return;
+  const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual/alinhamentos/${id}`, { method: 'DELETE' });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao excluir.'); return; }
+  await recarregarPlanoAnualDetalhe();
 }
 
 // idColunaCache: dfd_colunas_catalogo é fixo (mesmo catálogo pra todos os DFDs)
