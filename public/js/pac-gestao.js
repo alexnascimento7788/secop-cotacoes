@@ -2482,6 +2482,9 @@ function renderPlanoAnualDetalhe() {
   document.getElementById('plano-btn-fechar').style.display = (!fechado && d.dfd.status === 'fechado') ? '' : 'none';
   document.getElementById('plano-btn-add-alinhamento').style.display = fechado ? 'none' : '';
 
+  renderImagemPlanoAnual('capa', d.plano.tem_capa_custom, fechado);
+  renderImagemPlanoAnual('logo', d.plano.tem_logo_custom, fechado);
+
   document.getElementById('plano-texto-apresentacao').value = d.plano.texto_apresentacao || '';
   document.getElementById('plano-texto-objetivo').value = d.plano.texto_objetivo || '';
   document.getElementById('plano-texto-metodologia').value = d.plano.texto_metodologia || '';
@@ -2564,6 +2567,47 @@ async function confirmarFecharPlanoAnual() {
   const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual/fechar`, { method: 'POST' });
   if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao fechar o Plano.'); return; }
   toast('Plano fechado — versão final gerada.', 'success');
+  await recarregarPlanoAnualDetalhe();
+}
+
+// ── Capa/Logo personalizados do PDF (pedido do Alex, 2026-12-26) ───────────
+function renderImagemPlanoAnual(campo, temCustom, fechado) {
+  const img = document.getElementById(`plano-${campo}-preview`);
+  if (temCustom) {
+    img.src = `/api/pac/dfds/${_planoDfdId}/plano-anual/${campo}-imagem?v=${Date.now()}`;
+    img.style.display = '';
+  } else {
+    img.style.display = 'none';
+  }
+  document.getElementById(`plano-btn-restaurar-${campo}`).style.display = temCustom && !fechado ? '' : 'none';
+  document.getElementById(`plano-btn-trocar-${campo}`).style.display = fechado ? 'none' : '';
+}
+
+function enviarImagemPlanoAnual(campo, inputEl) {
+  const arquivo = inputEl.files && inputEl.files[0];
+  inputEl.value = '';
+  if (!arquivo || !_planoDfdId) return;
+  const leitor = new FileReader();
+  leitor.onload = async () => {
+    try {
+      const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual/${campo}-imagem`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imagem_base64: leitor.result }),
+      });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao enviar a imagem.'); return; }
+      toast('Imagem atualizada.', 'success');
+      await recarregarPlanoAnualDetalhe();
+    } catch { toast('Erro ao enviar a imagem.', 'error'); }
+  };
+  leitor.readAsDataURL(arquivo);
+}
+
+async function restaurarImagemPlanoAnual(campo) {
+  if (!_planoDfdId) return;
+  if (!confirm('Restaurar a imagem padrão? A imagem enviada será removida.')) return;
+  const res = await fetch(`/api/pac/dfds/${_planoDfdId}/plano-anual/${campo}-imagem`, { method: 'DELETE' });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); toastErro(e, 'Erro ao restaurar a imagem padrão.'); return; }
+  toast('Imagem padrão restaurada.', 'success');
   await recarregarPlanoAnualDetalhe();
 }
 
