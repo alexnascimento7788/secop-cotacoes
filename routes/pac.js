@@ -11,6 +11,8 @@
 // (evitar reintroduzir a classe de bug de ordem de rota já documentada em
 // routes/admin.js). PAC só usa a conexão principal (`db`) — nunca depopDb/anexosDb.
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const { db } = require('../database');
 const { registrarLog, requireModulo, requireRotina, ROTINA_FLAGS_VALIDAS, gerarCodigoPac } = require('../middleware');
 const crypto = require('crypto');
@@ -2329,7 +2331,7 @@ function calcularItensPlanoAnual(dfdId) {
     const v = valoresPorItem[r.id] || {};
     return {
       id: r.id,
-      setor: r.setor_nome, unidade: r.unidade_nome || '—', natureza: r.natureza,
+      setor: r.setor_nome, unidade: cidadeUnidade(r.unidade_nome), natureza: r.natureza,
       tipo: colTipo ? (v[colTipo] || '—') : '—',
       objeto: colObjeto ? (v[colObjeto] || '—') : '—',
       quantidade: colQtd ? (v[colQtd] ?? '—') : '—',
@@ -2340,6 +2342,16 @@ function calcularItensPlanoAnual(dfdId) {
       tipo_contratacao: colTipoContr ? (v[colTipoContr] || '—') : '—',
     };
   });
+}
+
+// No Detalhamento do Plano Anual a coluna "Unidade" só precisa da cidade
+// (pedido do Alex, 2026-12-26: "pode se resumir em somente o nome da
+// cidade") — o nome completo ("CeasaMinas - Unidade Contagem") é o que
+// causava a quebra de linha desproporcional na tabela. Só usado aqui dentro
+// (o resto do sistema continua mostrando o nome completo da unidade).
+function cidadeUnidade(nome) {
+  if (!nome || nome === '—') return nome || '—';
+  return nome.replace(/^CeasaMinas\s*-\s*/i, '').replace(/^Unidade\s+/i, '').trim() || nome;
 }
 
 function agruparPorTipoPlanoAnual(itens) {
@@ -2425,6 +2437,87 @@ function formatarPlanoAnualParaResposta(plano) {
     texto_apresentacao: plano.texto_apresentacao, texto_objetivo: plano.texto_objetivo,
     texto_metodologia: plano.texto_metodologia, texto_disposicoes_finais: plano.texto_disposicoes_finais,
     fechado_em: plano.fechado_em, fechado_por_nome: fechadoPor ? (fechadoPor.nome_completo || fechadoPor.username) : null,
+    tem_capa_custom: !!plano.capa_imagem_path, tem_logo_custom: !!plano.logo_imagem_path,
+  };
+}
+
+// ── Capa/Logo personalizados do Plano Anual (pedido do Alex, 2026-12-26) ───
+// Upload por JSON (data URL base64 — mesmo limite de 50mb do express.json()
+// em server.js, não precisou de multer). Arquivo fica em uploads/plano-anual/
+// (fora de public/, pra exigir sessão igual qualquer outra rota do PAC — ver
+// rota GET .../capa-imagem e .../logo-imagem abaixo, que servem o arquivo).
+// null no banco = usa a foto/logo padrão embutida em pac-pdf.js (extraída do
+// documento de referência).
+const DIR_UPLOADS_PLANO_ANUAL = path.join(__dirname, '..', 'uploads', 'plano-anual');
+// Só PNG/JPG — pdf-lib (quem embute a imagem no PDF gerado) não tem
+// embedWebp, só embedPng/embedJpg.
+function extensaoDeDataUrl(dataUrl) {
+  const m = /^data:image\/(png|jpe?g);base64,/i.exec(dataUrl || '');
+  if (!m) return null;
+  return m[1].toLowerCase() === 'jpg' ? 'jpeg' : m[1].toLowerCase();
+}
+function salvarImagemPlanoAnual(planoId, campo, dataUrl) {
+  const ext = extensaoDeDataUrl(dataUrl);
+  if (!ext) return { erro: 'Formato de imagem inválido — envie PNG, JPG ou WEBP.' };
+  fs.mkdirSync(DIR_UPLOADS_PLANO_ANUAL, { recursive: true });
+  const nomeArquivo = `${campo}-${planoId}.${ext}`;
+  const caminhoAbsoluto = path.join(DIR_UPLOADS_PLANO_ANUAL, nomeArquivo);
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  fs.writeFileSync(caminhoAbsoluto, Buffer.from(base64, 'base64'));
+  // Remove um arquivo antigo de extensão diferente (ex.: trocou de .png pra .jpg).
+  ['png', 'jpeg'].forEach(e => {
+    if (e === ext) return;
+    try { fs.unlinkSync(path.join(DIR_UPLOADS_PLANO_ANUAL, `${campo}-${planoId}.${e}`)); } catch {}
+  });
+  return { caminho: path.join('uploads', 'plano-anual', nomeArquivo) };
+}
+function removerImagemPlanoAnual(caminhoRelativo) {
+  if (!caminhoRelativo) return;
+  try { fs.unlinkSync(path.join(__dirname, '..', caminhoRelativo)); } catch {}
+}
+
+function rotaUploadImagemPlanoAnual(campo) {
+  return (req, res) => {
+    const dfdId = Number(req.params.id);
+    const plano = db.prepare(`SELECT * FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+    if (!plano) return res.status(404).json({ error: 'Plano ainda não foi iniciado para este DFD.' });
+    if (plano.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado.' });
+    const { imagem_base64 } = req.body || {};
+    if (!imagem_base64) return res.status(400).json({ error: 'Nenhuma imagem enviada.' });
+    const resultado = salvarImagemPlanoAnual(plano.id, campo, imagem_base64);
+    if (resultado.erro) return res.status(400).json({ error: resultado.erro });
+    const colunaPath = campo === 'capa' ? 'capa_imagem_path' : 'logo_imagem_path';
+    const anterior = plano[colunaPath];
+    db.prepare(`UPDATE pac_planos_anuais SET ${colunaPath} = ?, atualizado_em = datetime('now') WHERE id = ?`).run(resultado.caminho, plano.id);
+    if (anterior && anterior !== resultado.caminho) removerImagemPlanoAnual(anterior);
+    registrarLog(req, 'PAC', 'EDITOU_IMAGEM_PLANO_ANUAL', `Trocou a imagem de ${campo} do Plano Anual do DFD #${dfdId}`);
+    res.json({ ok: true });
+  };
+}
+function rotaRemoverImagemPlanoAnual(campo) {
+  return (req, res) => {
+    const dfdId = Number(req.params.id);
+    const plano = db.prepare(`SELECT * FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+    if (!plano) return res.status(404).json({ error: 'Plano ainda não foi iniciado para este DFD.' });
+    if (plano.status === 'fechado') return res.status(409).json({ error: 'Este Plano já foi fechado.' });
+    const colunaPath = campo === 'capa' ? 'capa_imagem_path' : 'logo_imagem_path';
+    const anterior = plano[colunaPath];
+    if (!anterior) return res.json({ ok: true });
+    db.prepare(`UPDATE pac_planos_anuais SET ${colunaPath} = NULL, atualizado_em = datetime('now') WHERE id = ?`).run(plano.id);
+    removerImagemPlanoAnual(anterior);
+    registrarLog(req, 'PAC', 'RESTAUROU_IMAGEM_PADRAO_PLANO_ANUAL', `Restaurou a imagem padrão de ${campo} do Plano Anual do DFD #${dfdId}`);
+    res.json({ ok: true });
+  };
+}
+function rotaServirImagemPlanoAnual(campo) {
+  return (req, res) => {
+    const dfdId = Number(req.params.id);
+    const plano = db.prepare(`SELECT * FROM pac_planos_anuais WHERE dfd_id = ?`).get(dfdId);
+    const colunaPath = campo === 'capa' ? 'capa_imagem_path' : 'logo_imagem_path';
+    if (!plano || !plano[colunaPath]) return res.status(404).end();
+    const caminhoAbsoluto = path.join(__dirname, '..', plano[colunaPath]);
+    if (!fs.existsSync(caminhoAbsoluto)) return res.status(404).end();
+    res.sendFile(caminhoAbsoluto);
   };
 }
 
@@ -2438,14 +2531,20 @@ function montarDadosPlanoAnual(dfdId) {
   if (!dfd) return null;
   const plano = obterOuCriarPlanoAnual(dfdId, dfd.ano_base);
   const planoResp = formatarPlanoAnualParaResposta(plano);
+  // Caminhos absolutos pro gerador de PDF (pac-pdf.js) — null = usa o
+  // padrão embutido. Não entra em planoResp (API pública só expõe booleano).
+  const imagensCustom = {
+    capa: plano.capa_imagem_path ? path.join(__dirname, '..', plano.capa_imagem_path) : null,
+    logo: plano.logo_imagem_path ? path.join(__dirname, '..', plano.logo_imagem_path) : null,
+  };
 
   if (plano.status === 'fechado' && plano.snapshot_json) {
     const snap = JSON.parse(plano.snapshot_json);
-    return { dfd, plano: planoResp, alinhamentos: snap.alinhamentos, resumo: snap.resumo, detalhamento: snap.detalhamento };
+    return { dfd, plano: planoResp, imagensCustom, alinhamentos: snap.alinhamentos, resumo: snap.resumo, detalhamento: snap.detalhamento };
   }
   const itens = calcularItensPlanoAnual(dfdId);
   return {
-    dfd, plano: planoResp,
+    dfd, plano: planoResp, imagensCustom,
     alinhamentos: buscarAlinhamentosPlanoAnual(dfdId),
     resumo: montarResumoPlanoAnual(itens),
     detalhamento: montarDetalhamentoPlanoAnual(itens),
@@ -2477,6 +2576,13 @@ router.put('/api/pac/dfds/:id/plano-anual', pac, requireRotina('pac-gestao', 'al
   registrarLog(req, 'PAC', 'EDITOU_TEXTO_PLANO_ANUAL', `Editou o texto do Plano Anual do DFD #${dfdId}`);
   res.json({ ok: true });
 });
+
+router.get('/api/pac/dfds/:id/plano-anual/capa-imagem', pac, requireRotinaPac('ver'), rotaServirImagemPlanoAnual('capa'));
+router.get('/api/pac/dfds/:id/plano-anual/logo-imagem', pac, requireRotinaPac('ver'), rotaServirImagemPlanoAnual('logo'));
+router.post('/api/pac/dfds/:id/plano-anual/capa-imagem', pac, requireRotina('pac-gestao', 'alterar'), rotaUploadImagemPlanoAnual('capa'));
+router.post('/api/pac/dfds/:id/plano-anual/logo-imagem', pac, requireRotina('pac-gestao', 'alterar'), rotaUploadImagemPlanoAnual('logo'));
+router.delete('/api/pac/dfds/:id/plano-anual/capa-imagem', pac, requireRotina('pac-gestao', 'alterar'), rotaRemoverImagemPlanoAnual('capa'));
+router.delete('/api/pac/dfds/:id/plano-anual/logo-imagem', pac, requireRotina('pac-gestao', 'alterar'), rotaRemoverImagemPlanoAnual('logo'));
 
 router.post('/api/pac/dfds/:id/plano-anual/alinhamentos', pac, requireRotina('pac-gestao', 'alterar'), (req, res) => {
   const dfdId = Number(req.params.id);

@@ -1238,6 +1238,8 @@ function setupDb() {
       snapshot_json             TEXT,
       fechado_por               INTEGER REFERENCES users(id),
       fechado_em                DATETIME,
+      capa_imagem_path          TEXT,
+      logo_imagem_path          TEXT,
       criado_em                 DATETIME DEFAULT CURRENT_TIMESTAMP,
       atualizado_em             DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (dfd_id) REFERENCES dfds(id) ON DELETE CASCADE
@@ -1383,6 +1385,12 @@ function setupDb() {
   try { _db.exec(`ALTER TABLE dfd_itens ADD COLUMN aprovado_por INTEGER REFERENCES users(id)`); } catch {}
   try { _db.exec(`ALTER TABLE dfd_itens ADD COLUMN aprovado_em DATETIME`); } catch {}
   try { _db.exec(`ALTER TABLE dfd_itens ADD COLUMN rejeitado_por INTEGER REFERENCES users(id)`); } catch {}
+  // Capa/logo personalizados do Plano Anual (pedido do Alex, 2026-12-26) —
+  // null = usa a foto/logo padrão extraída do documento de referência
+  // (assets/plano-anual/). Caminho do arquivo em disco (uploads/plano-anual/),
+  // nunca o conteúdo da imagem em si.
+  try { _db.exec(`ALTER TABLE pac_planos_anuais ADD COLUMN capa_imagem_path TEXT`); } catch {}
+  try { _db.exec(`ALTER TABLE pac_planos_anuais ADD COLUMN logo_imagem_path TEXT`); } catch {}
 
   // Seed dos setores participantes do PAC (nomes exatamente como fornecidos)
   [
