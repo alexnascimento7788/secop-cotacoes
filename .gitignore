@@ -21,6 +21,10 @@ uploads/
 # export/import do admin. Só o conversor (databse/*.js) fica no git.
 databse/*.sql
 
+# Planilhas/dados de trabalho (import, prompts de especificação) — dado local
+# sensível (CNPJ, contratos de concessionários), nunca faz parte do código.
+data/
+
 # Logs
 logs/
 *.log
