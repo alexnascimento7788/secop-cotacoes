@@ -34,6 +34,19 @@ function farolInfo(dias) {
   return { cor: '#9ca3af' };
 }
 
+// Paleta cíclica pra avatar de fornecedor na grid — mesmo conceito do Painel,
+// hash simples pelo nome pra manter a cor sempre igual pro mesmo fornecedor.
+const PALETA_AVATAR = ['#1A3F6B', '#2A5A94', '#5B8FC7', '#C97A00', '#E08E00', '#1A6B35', '#2E8B47', '#9333ea', '#c0392b', '#0E7490'];
+function corAvatar(nome) {
+  let h = 0;
+  for (let i = 0; i < (nome || '').length; i++) h = (h * 31 + nome.charCodeAt(i)) % PALETA_AVATAR.length;
+  return PALETA_AVATAR[Math.abs(h)];
+}
+function iniciaisFornecedor(nome) {
+  const partes = (nome || '').trim().split(/\s+/);
+  return ((partes[0]?.[0] || '') + (partes[1]?.[0] || '')).toUpperCase() || '—';
+}
+
 const LABEL_TIPO = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único', aquisicao_eventual: 'Aquisição eventual' };
 const LABEL_STATUS = { ativo: 'Ativo', em_renovacao: 'Em renovação', encerrado: 'Encerrado', cancelado: 'Cancelado' };
 const BADGE_STATUS_CLASS = { ativo: 'aberto', em_renovacao: 'analise', encerrado: 'fechado', cancelado: 'cancelado' };
@@ -121,12 +134,17 @@ function renderTabela() {
     const valorMensal = c.valor_mensal_efetivo != null ? c.valor_mensal_efetivo : c.valor_mensal;
     const divergente = c.valor_mensal_efetivo != null && c.valor_mensal != null && c.valor_mensal_efetivo !== c.valor_mensal;
     const aberto = _linhaExpandidaId === c.id;
+    const corFarol = f.cor;
+    const avatarCor = corAvatar(c.fornecedor);
     const linhaPrincipal = `<tr class="dt-row-clicavel" onclick="alternarExpansaoLinha(${c.id})">
-      <td><button type="button" class="dt-expand-btn${aberto ? ' aberto' : ''}" aria-label="Ver detalhes" onclick="event.stopPropagation();alternarExpansaoLinha(${c.id});">
+      <td style="box-shadow:inset 4px 0 0 ${corFarol};"><button type="button" class="dt-expand-btn${aberto ? ' aberto' : ''}" aria-label="Ver detalhes" onclick="event.stopPropagation();alternarExpansaoLinha(${c.id});">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="9 18 15 12 9 6"></polyline></svg>
       </button></td>
-      <td>${c.numero_contrato || '<span class="text-muted">—</span>'}</td>
-      <td>${c.fornecedor}</td>
+      <td><span class="dt-numero-contrato">${c.numero_contrato || '<span class="text-muted">—</span>'}</span></td>
+      <td><div class="dt-fornecedor-cel">
+        <span class="dt-fornecedor-avatar" style="background:${avatarCor};">${iniciaisFornecedor(c.fornecedor)}</span>
+        <span class="dt-fornecedor-nome">${c.fornecedor}</span>
+      </div></td>
       <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(c.objeto || '').replace(/"/g, '&quot;')}">${c.objeto || '—'}</td>
       <td>${LABEL_TIPO[c.tipo] || c.tipo}</td>
       <td>${vencTxt}</td>
