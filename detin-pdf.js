@@ -160,11 +160,11 @@ function fmtMoeda(v) {
   return 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 const LABEL_RENOVACAO = { renovacao: 'Renovação', nova_licitacao: 'Nova Licitação', extincao: 'Extinção do Serviço' };
-const LABEL_TIPO = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único' };
+const LABEL_TIPO = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único', aquisicao_eventual: 'Aquisição eventual' };
 // Mesmas cores de public/js/detin-painel.js (coresTipo) — duplicado, convenção do projeto.
-const CORES_TIPO_HEX = { servico_continuado: '#1A3F6B', licenca: '#C97A00', locacao: '#1A6B35', pagamento_unico: '#9333ea' };
+const CORES_TIPO_HEX = { servico_continuado: '#1A3F6B', licenca: '#C97A00', locacao: '#1A6B35', pagamento_unico: '#9333ea', aquisicao_eventual: '#0E7490' };
 const LABEL_STATUS = { ativo: 'Ativo', em_renovacao: 'Em renovação', encerrado: 'Encerrado', cancelado: 'Cancelado' };
-const LABEL_ADITIVO = { prazo: 'Prazo', valor: 'Valor', objeto: 'Objeto', rescisao: 'Rescisão' };
+const LABEL_ADITIVO = { prazo: 'Prazo', valor: 'Valor', prazo_valor: 'Prazo e Valor', objeto: 'Objeto', rescisao: 'Rescisão' };
 
 // Mesma paleta cíclica de public/js/detin-painel.js (duplicada — convenção do
 // projeto, sem módulo compartilhado entre back-end e front-end).

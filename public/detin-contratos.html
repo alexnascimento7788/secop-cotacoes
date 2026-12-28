@@ -36,19 +36,31 @@
     .dt-detalhe-campo-valor { color: var(--text); font-weight: 600; }
     .dt-detalhe-acoes { margin-left: auto; display: flex; gap: 8px; }
 
-    .dt-modal-tabs { display: flex; gap: 4px; border-bottom: 1.5px solid var(--cinza-b); margin-bottom: 16px; }
-    .dt-modal-tab { padding: 8px 14px; font-size: 12.5px; font-weight: 600; color: var(--text-muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1.5px; }
-    .dt-modal-tab.active { color: var(--verde); border-bottom-color: var(--verde); }
+    /* Cabeçalho "arrojado" do modal de contrato — pedido do Alex, 2026-12-28 */
+    .dt-modal-header { display: flex; align-items: center; gap: 14px; margin: -28px -28px 18px; padding: 18px 28px; background: linear-gradient(135deg, #1A3F6B, #2A5A94); border-radius: 12px 12px 0 0; color: #fff; }
+    .dt-modal-header-icone { flex: 0 0 auto; width: 42px; height: 42px; border-radius: 10px; background: rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center; }
+    .dt-modal-header-texto { flex: 1; min-width: 0; }
+    .dt-modal-header-titulo { font-size: 16.5px; font-weight: 800; letter-spacing: -.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dt-modal-header-sub { font-size: 11.5px; color: rgba(255,255,255,.72); margin-top: 1px; }
+    .dt-modal-header-chips { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    .dt-modal-header-chip { font-size: 10.5px; font-weight: 800; padding: 3px 10px; border-radius: 20px; background: rgba(255,255,255,.16); white-space: nowrap; }
+
+    .dt-modal-tabs { display: flex; gap: 4px; background: var(--surface-2); border-radius: 10px; padding: 4px; margin-bottom: 18px; }
+    .dt-modal-tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; font-size: 12px; font-weight: 700; color: var(--text-muted); cursor: pointer; border-radius: 7px; text-align: center; transition: background .15s, color .15s, box-shadow .15s; }
+    .dt-modal-tab svg { flex-shrink: 0; opacity: .75; }
+    .dt-modal-tab.active { color: var(--text); background: var(--surface); box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+    .dt-modal-tab.active svg { opacity: 1; color: #1A3F6B; }
     .dt-modal-pane { display: none; }
     .dt-modal-pane.active { display: block; }
     .dt-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
-    @media (max-width: 640px) { .dt-form-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 640px) { .dt-form-grid { grid-template-columns: 1fr; } .dt-modal-header { margin: -28px -28px 16px; padding: 16px 18px; } }
     .dt-form-grid .form-group { margin: 0; }
     .dt-form-grid .span2 { grid-column: 1 / -1; }
 
     .dt-aditivos-sec { margin-top: 18px; padding-top: 16px; border-top: 1.5px solid var(--cinza-b); }
-    .dt-aditivo-item { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--cinza-b); font-size: 12.5px; }
-    .dt-aditivo-item:last-child { border-bottom: none; }
+    .dt-aditivo-item { display: flex; gap: 10px; align-items: center; padding: 9px 12px; margin-bottom: 6px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--cinza-b); font-size: 12.5px; }
+    .dt-aditivo-item:last-child { margin-bottom: 0; }
+    .dt-aditivo-tipo-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; }
   </style>
 </head>
 <body data-modulo="detin" data-rotina="detin-contratos">
@@ -133,6 +145,7 @@
             <option value="licenca">Licença</option>
             <option value="locacao">Locação</option>
             <option value="pagamento_unico">Pagamento único</option>
+            <option value="aquisicao_eventual">Aquisição eventual</option>
           </select>
         </div>
         <div class="form-group">
@@ -160,12 +173,38 @@
 <!-- Modal de cadastro/edição de contrato -->
 <div class="modal-overlay" id="modal-contrato">
   <div class="modal-box modal-box-lg">
-    <h3 id="mcont-titulo">Novo Contrato</h3>
+    <div class="dt-modal-header">
+      <div class="dt-modal-header-icone">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      </div>
+      <div class="dt-modal-header-texto">
+        <div class="dt-modal-header-titulo" id="mcont-titulo">Novo Contrato</div>
+        <div class="dt-modal-header-sub" id="mcont-subtitulo" style="display:none;"></div>
+      </div>
+      <div class="dt-modal-header-chips">
+        <span class="dt-modal-header-chip" id="mcont-chip-status" style="display:none;"></span>
+        <span class="dt-modal-header-chip" id="mcont-chip-dias" style="display:none;"></span>
+      </div>
+    </div>
+
+    <div class="modal-box-lg-corpo">
     <div class="dt-modal-tabs">
-      <div class="dt-modal-tab active" data-tab="identificacao" onclick="mudarAbaModalContrato('identificacao')">Identificação</div>
-      <div class="dt-modal-tab" data-tab="vigencia" onclick="mudarAbaModalContrato('vigencia')">Vigência</div>
-      <div class="dt-modal-tab" data-tab="financeiro" onclick="mudarAbaModalContrato('financeiro')">Financeiro</div>
-      <div class="dt-modal-tab" data-tab="objeto" onclick="mudarAbaModalContrato('objeto')">Objeto e Anexo</div>
+      <div class="dt-modal-tab active" data-tab="identificacao" onclick="mudarAbaModalContrato('identificacao')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/></svg>
+        Identificação
+      </div>
+      <div class="dt-modal-tab" data-tab="vigencia" onclick="mudarAbaModalContrato('vigencia')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+        Vigência
+      </div>
+      <div class="dt-modal-tab" data-tab="financeiro" onclick="mudarAbaModalContrato('financeiro')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+        Financeiro
+      </div>
+      <div class="dt-modal-tab" data-tab="objeto" onclick="mudarAbaModalContrato('objeto')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg>
+        Objeto e Anexo
+      </div>
     </div>
 
     <div class="dt-modal-pane active" data-pane="identificacao">
@@ -180,17 +219,11 @@
             <option value="licenca">Licença</option>
             <option value="locacao">Locação</option>
             <option value="pagamento_unico">Pagamento único</option>
+            <option value="aquisicao_eventual">Aquisição eventual</option>
           </select>
         </div>
         <div class="form-group"><label>Modalidade</label>
-          <select id="mc-modalidade">
-            <option value="">—</option>
-            <option value="dispensa">Dispensa</option>
-            <option value="pregao">Pregão</option>
-            <option value="inexigibilidade">Inexigibilidade</option>
-            <option value="sem_licitacao">Sem licitação</option>
-            <option value="outro">Outro</option>
-          </select>
+          <select id="mc-modalidade"><option value="">—</option></select>
         </div>
         <div class="form-group"><label>Número SEI</label><input type="text" id="mc-sei" /></div>
         <div class="form-group"><label>Status</label>
@@ -258,6 +291,7 @@
       </div>
       <div id="mc-aditivos-lista"><span class="text-muted" style="font-size:12px;">Nenhum aditivo registrado.</span></div>
     </div>
+    </div>
 
     <div id="mcont-msg" style="font-size:12.5px;font-weight:600;min-height:16px;margin:10px 0 4px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -278,6 +312,7 @@
       <select id="ad-tipo">
         <option value="prazo">Prazo</option>
         <option value="valor">Valor</option>
+        <option value="prazo_valor">Prazo e Valor</option>
         <option value="objeto">Objeto</option>
         <option value="rescisao">Rescisão</option>
       </select>

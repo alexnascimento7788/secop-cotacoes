@@ -507,6 +507,32 @@
           </div>
           <div id="gateway-status" style="margin-top:10px;font-size:12.5px;color:var(--text-muted);"></div>
         </div>
+        <div class="admin-section" style="margin-top:24px;">
+          <div class="admin-section-title">DETIN — Modalidades de Contratação</div>
+          <p style="font-size:13px;color:#666;margin-bottom:16px;line-height:1.5;">
+            Opções do campo "Modalidade" no cadastro de contrato (DETIN &gt; Contratos).
+            Desativar uma modalidade some com ela do formulário, mas contratos já
+            cadastrados com ela continuam mostrando normalmente.
+          </p>
+          <table class="users-table">
+            <thead><tr><th>Modalidade</th><th>Ordem</th><th>Ativa?</th><th></th></tr></thead>
+            <tbody id="detin-modalidades-tbody">
+              <tr><td colspan="4" style="padding:20px;text-align:center;color:#aaa;">Carregando...</td></tr>
+            </tbody>
+          </table>
+          <div class="add-user-form" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:14px;">
+            <div class="form-group" style="flex:2 1 220px;">
+              <label>Nova modalidade</label>
+              <input type="text" id="new-detin-modalidade-label" placeholder="Ex: Concorrência" />
+            </div>
+            <div class="form-group" style="flex:0 1 90px;">
+              <label>Ordem</label>
+              <input type="number" id="new-detin-modalidade-ordem" placeholder="0" />
+            </div>
+            <button class="btn btn-primary" onclick="adicionarDetinModalidade()" style="white-space:nowrap;">+ Adicionar</button>
+          </div>
+          <div id="detin-modalidade-msg" style="margin-top:10px;font-size:13px;font-weight:600;min-height:18px;"></div>
+        </div>
       </div>
     </div>
 
@@ -1413,7 +1439,7 @@ function mudarAba(aba) {
   if (aba === 'perfis') carregarPerfisTab();
   if (aba === 'tipos') carregarTipos();
   if (aba === 'extras') carregarExtras();
-  if (aba === 'parametros') carregarParametros();
+  if (aba === 'parametros') { carregarParametros(); carregarDetinModalidades(); }
   if (aba === 'banco') carregarBackups();
   if (aba === 'lixeira') carregarLixeira();
   if (aba === 'concessionarios-removidos') carregarConcessionariosRemovidos();
@@ -2313,6 +2339,96 @@ async function excluirExtra(id, unidade) {
     if (!res.ok) { const e=await res.json(); throw new Error(e.error); }
     carregarExtras();
   } catch(e) {
+    toast('Erro: ' + e.message, 'error');
+  }
+}
+
+// ── DETIN: Modalidades de Contratação (Admin > Parâmetros) ──────────────────────
+let detinModalidadeEditId = null;
+
+async function carregarDetinModalidades() {
+  try {
+    const res = await fetch('/api/admin/detin-modalidades');
+    const lista = await res.json();
+    document.getElementById('detin-modalidades-tbody').innerHTML = lista.map(m => {
+      if (m.id === detinModalidadeEditId) {
+        return `
+      <tr>
+        <td><input type="text" id="edit-detin-modalidade-label" value="${m.label.replace(/"/g,'&quot;')}" /></td>
+        <td><input type="number" id="edit-detin-modalidade-ordem" value="${m.ordem}" style="width:70px;" /></td>
+        <td><input type="checkbox" id="edit-detin-modalidade-ativo" ${m.ativo ? 'checked' : ''} /></td>
+        <td style="white-space:nowrap;text-align:right;">
+          <button class="btn btn-primary btn-sm" onclick="salvarEdicaoDetinModalidade(${m.id})">Salvar</button>
+          <button class="btn btn-secondary btn-sm" onclick="cancelarEdicaoDetinModalidade()">Cancelar</button>
+        </td>
+      </tr>`;
+      }
+      return `
+      <tr${m.ativo ? '' : ' style="opacity:.55;"'}>
+        <td><strong>${m.label}</strong></td>
+        <td>${m.ordem}</td>
+        <td>${m.ativo ? '<span style="color:#2E7D32;font-weight:600;">Sim</span>' : '<span style="color:#795548;font-weight:600;">Não</span>'}</td>
+        <td style="white-space:nowrap;text-align:right;">
+          <button class="btn btn-secondary btn-sm" onclick="editarDetinModalidade(${m.id})">Editar</button>
+          <button class="btn btn-danger btn-sm" onclick="excluirDetinModalidade(${m.id},'${m.label.replace(/'/g,"\\'")}')">Excluir</button>
+        </td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="4" style="padding:20px;text-align:center;color:#aaa;">Nenhuma modalidade cadastrada.</td></tr>';
+  } catch {
+    toast('Erro ao carregar modalidades do DETIN', 'error');
+  }
+}
+
+async function adicionarDetinModalidade() {
+  const label = document.getElementById('new-detin-modalidade-label').value.trim();
+  const ordem = parseInt(document.getElementById('new-detin-modalidade-ordem').value) || 0;
+  const msg = document.getElementById('detin-modalidade-msg');
+  msg.style.color = '';
+  if (!label) { msg.style.color = '#c00'; msg.textContent = 'Informe o nome da modalidade.'; return; }
+  try {
+    const res = await fetch('/api/admin/detin-modalidades', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ valor: label, label, ordem }),
+    });
+    if (!res.ok) { const e = await res.json(); throw new Error(e.error); }
+    msg.style.color = '#2E7D32';
+    msg.textContent = `Modalidade "${label}" criada com sucesso.`;
+    document.getElementById('new-detin-modalidade-label').value = '';
+    document.getElementById('new-detin-modalidade-ordem').value = '';
+    carregarDetinModalidades();
+  } catch (e) {
+    msg.style.color = '#c00'; msg.textContent = 'Erro: ' + e.message;
+  }
+}
+
+function editarDetinModalidade(id) { detinModalidadeEditId = id; carregarDetinModalidades(); }
+function cancelarEdicaoDetinModalidade() { detinModalidadeEditId = null; carregarDetinModalidades(); }
+
+async function salvarEdicaoDetinModalidade(id) {
+  const label = document.getElementById('edit-detin-modalidade-label').value.trim();
+  const ordem = parseInt(document.getElementById('edit-detin-modalidade-ordem').value) || 0;
+  const ativo = document.getElementById('edit-detin-modalidade-ativo').checked;
+  if (!label) { toast('Informe o nome da modalidade.', 'error'); return; }
+  try {
+    const res = await fetch(`/api/admin/detin-modalidades/${id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label, ordem, ativo }),
+    });
+    if (!res.ok) { const e = await res.json(); throw new Error(e.error); }
+    detinModalidadeEditId = null;
+    carregarDetinModalidades();
+  } catch (e) {
+    toast('Erro: ' + e.message, 'error');
+  }
+}
+
+async function excluirDetinModalidade(id, label) {
+  if (!confirm(`Excluir a modalidade "${label}"? Contratos já cadastrados com ela mantêm o valor.`)) return;
+  try {
+    const res = await fetch(`/api/admin/detin-modalidades/${id}`, { method: 'DELETE' });
+    if (!res.ok) { const e = await res.json(); throw new Error(e.error); }
+    carregarDetinModalidades();
+  } catch (e) {
     toast('Erro: ' + e.message, 'error');
   }
 }

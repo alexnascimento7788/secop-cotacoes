@@ -272,6 +272,41 @@ router.delete('/api/tipos-extra/:id', requireAdminSistema, (req, res) => {
   res.json({ ok: true });
 });
 
+// ── DETIN: opções de Modalidade (Admin > Parâmetros) ─────────────────────────
+// Pedido do Alex, 2026-12-28: catálogo cadastrável pra não precisar mexer em
+// código toda vez que surgir uma modalidade nova. A tela de contrato lê só os
+// ativos via /api/detin/modalidades (routes/detin.js) — aqui é a gestão
+// completa (inclui inativos), igual ao padrão de tipos-extra acima.
+router.get('/api/admin/detin-modalidades', requireAdminSistema, (req, res) => {
+  res.json(db.prepare(`SELECT * FROM detin_modalidades ORDER BY ordem`).all());
+});
+
+router.post('/api/admin/detin-modalidades', requireAdminSistema, (req, res) => {
+  const { valor, label, ordem } = req.body || {};
+  if (!valor || !label) return res.status(400).json({ error: 'Valor e nome de exibição são obrigatórios.' });
+  const slug = String(valor).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!slug) return res.status(400).json({ error: 'Valor inválido.' });
+  try {
+    const info = db.prepare(`INSERT INTO detin_modalidades (valor, label, ordem) VALUES (?, ?, ?)`).run(slug, String(label).trim(), n(ordem) ?? 0);
+    res.status(201).json({ id: info.lastInsertRowid });
+  } catch (e) {
+    res.status(400).json({ error: 'Já existe uma modalidade com esse valor.' });
+  }
+});
+
+router.put('/api/admin/detin-modalidades/:id', requireAdminSistema, (req, res) => {
+  const { label, ordem, ativo } = req.body || {};
+  if (!label) return res.status(400).json({ error: 'Nome de exibição é obrigatório.' });
+  db.prepare(`UPDATE detin_modalidades SET label=?, ordem=?, ativo=? WHERE id=?`)
+    .run(String(label).trim(), n(ordem) ?? 0, ativo ? 1 : 0, req.params.id);
+  res.json({ ok: true });
+});
+
+router.delete('/api/admin/detin-modalidades/:id', requireAdminSistema, (req, res) => {
+  db.prepare(`DELETE FROM detin_modalidades WHERE id=?`).run(req.params.id);
+  res.json({ ok: true });
+});
+
 
 // ── Admin: usuários ───────────────────────────────────────────────────────────
 

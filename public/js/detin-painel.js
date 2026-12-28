@@ -99,42 +99,60 @@ function dispararAnimacoes(container) {
   }));
 }
 
+let _painelData = null;
+let _visaoComprometimento = 'mensal'; // ou 'anual' — pedido do Alex, 2026-12-28
+
 async function carregarPainel() {
   try {
     const res = await fetch('/api/detin/painel');
     if (!res.ok) throw new Error();
-    const data = await res.json();
-    renderTermometro(data);
-    renderTimeline(data.timeline);
-    renderMetricas(data);
-    renderFilaAcao(data.alertas);
+    _painelData = await res.json();
+    renderTermometro(_painelData);
+    renderTimeline(_painelData.timeline);
+    renderMetricas(_painelData);
+    renderFilaAcao(_painelData.alertas);
   } catch {
     toast('Erro ao carregar o painel', 'error');
   }
 }
 
+// Alterna a visão do termômetro entre comprometimento Mensal e Anual (mesmo
+// donut, só troca o campo lido de cada fornecedor) — pedido do Alex,
+// 2026-12-28: só existia a visão mensal.
+function alternarVisaoComprometimento(modo) {
+  if (modo === _visaoComprometimento || !_painelData) return;
+  _visaoComprometimento = modo;
+  document.querySelectorAll('.dt-toggle-visao button').forEach(b => b.classList.toggle('ativo', b.dataset.modo === modo));
+  renderTermometro(_painelData);
+}
+
 function renderTermometro(data) {
   const fornecedores = data.contratos_por_fornecedor || [];
   const card = document.getElementById('dt-termometro-card');
+  const anual = _visaoComprometimento === 'anual';
+  const campo = anual ? 'valor_anual' : 'valor_mensal';
+  const totalCampo = anual ? data.valor_anual_real_total : data.valor_mensal_total;
+  const totalAlt = anual ? data.valor_mensal_total : data.valor_anual_real_total;
 
   const raio = 70, strokeW = 20;
-  const { html } = montarDonut(fornecedores, f => f.valor_mensal, (f, i) => PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length], raio, strokeW, 88);
+  const { html } = montarDonut(fornecedores, f => f[campo], (f, i) => PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length], raio, strokeW, 88);
   document.getElementById('dt-donut-fornecedor').innerHTML = html;
 
-  animarNumero(document.getElementById('dt-valor-mensal'), data.valor_mensal_total, v => `R$ ${fmtMoeda(v)}`);
-  animarNumero(document.getElementById('dt-valor-anual'), data.valor_anual_projetado, v => `Projeção anual: R$ ${fmtMoeda(v)}`);
+  animarNumero(document.getElementById('dt-valor-mensal'), totalCampo, v => `R$ ${fmtMoeda(v)}`);
+  document.getElementById('dt-valor-mensal-sufixo').textContent = anual ? 'POR ANO' : 'POR MÊS';
+  animarNumero(document.getElementById('dt-valor-anual'), totalAlt, v => (anual ? `Equivalente mensal: R$ ${fmtMoeda(v)}` : `Projeção anual: R$ ${fmtMoeda(v)}`));
 
-  const maxFornecedor = Math.max(...fornecedores.map(f => f.valor_mensal), 1);
+  const maxFornecedor = Math.max(...fornecedores.map(f => f[campo]), 1);
   document.getElementById('dt-legenda-fornecedor').innerHTML = fornecedores.map((f, i) => {
     const cor = PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length];
-    const pct = Math.max((f.valor_mensal / maxFornecedor) * 100, 2);
+    const pct = Math.max((f[campo] / maxFornecedor) * 100, 2);
     return `<div class="dt-legenda-linha">
       <span class="dt-legenda-dot" style="background:${cor};"></span>
       <span class="dt-legenda-nome" title="${f.fornecedor}">${f.fornecedor}</span>
       <span class="dt-legenda-track"><span class="dt-legenda-fill" style="background:${cor};" data-width-final="${pct}%"></span></span>
-      <span class="dt-legenda-valor dt-tabular">R$ ${fmtMoeda(f.valor_mensal)}</span>
+      <span class="dt-legenda-valor dt-tabular">R$ ${fmtMoeda(f[campo])}</span>
     </div>`;
-  }).join('') || '<div class="text-muted" style="font-size:12px;">Sem contratos com valor mensal cadastrado.</div>';
+  }).join('') || '<div class="text-muted" style="font-size:12px;">Sem contratos com valor cadastrado.</div>';
 
   const badge = document.getElementById('dt-badge-pendencia');
   if (data.pendencias && data.pendencias.length) {
@@ -148,7 +166,6 @@ function renderTermometro(data) {
 }
 
 function renderTimeline(timeline) {
-  const hoje = new Date();
   document.getElementById('dt-timeline').innerHTML = (timeline || []).map((m, i) => {
     const atual = i === 0 ? ' atual' : '';
     const pilulas = (m.contratos || []).map(c => {
@@ -159,35 +176,62 @@ function renderTimeline(timeline) {
       </span>`;
     }).join('');
     const vazio = !pilulas;
-    return `<div class="dt-tl-mes${atual}${vazio ? ' vazio' : ''}">
-      <div class="dt-tl-mes-label${vazio ? ' vazio' : ''}">${MESES_PT[m.mes - 1]}/${m.ano}</div>
+    // Cor do dot = farol mais urgente do mês (pior caso), ou azul (sem
+    // vencimento) quando vazio — mesma leitura das pílulas, só resumida.
+    const piorDias = vazio ? null : Math.min(...m.contratos.map(c => c.dias_restantes));
+    const corDot = farolTimeline(piorDias).cor;
+    const valorTxt = m.total_valor > 0 ? `<span class="dt-tl-mes-valor dt-tabular">R$ ${fmtMoeda(m.total_valor)}</span>` : '';
+    return `<div class="dt-tl-mes${atual}${vazio ? ' vazio' : ''}" style="transition-delay:${Math.min(i * 30, 300)}ms;">
+      <span class="dt-tl-dot" style="background:${corDot};"></span>
+      <div class="dt-tl-mes-col">
+        <div class="dt-tl-mes-label${vazio ? ' vazio' : ''}">${MESES_PT[m.mes - 1]}/${m.ano}</div>
+        ${valorTxt}
+      </div>
       <div class="dt-tl-pilulas">${pilulas || '<span class="dt-tl-vazio">Nenhum vencimento</span>'}</div>
     </div>`;
   }).join('');
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.querySelectorAll('#dt-timeline .dt-tl-mes').forEach(el => el.classList.add('in'));
+  }));
 }
 
 function renderMetricas(data) {
   const criticos = (data.alertas || []).filter(a => a.dias_restantes <= 10).length;
   document.getElementById('dt-metricas').innerHTML = `
-    <div class="dt-metrica-item">
-      <div class="dt-metrica-num dt-tabular" id="dt-metrica-ativos">0</div>
-      <div class="dt-metrica-label">contrato(s) ativo(s)</div>
+    <div class="dt-metrica-item" style="border-left-color:#1A3F6B;">
+      <div class="dt-metrica-icone" style="background:rgba(26,63,107,.12);">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A3F6B" stroke-width="2.3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      </div>
+      <div>
+        <div class="dt-metrica-num dt-tabular" id="dt-metrica-ativos">0</div>
+        <div class="dt-metrica-label">contrato(s) ativo(s)</div>
+      </div>
     </div>
-    <div class="dt-metrica-item">
-      <div class="dt-metrica-num dt-tabular" id="dt-metrica-comprometido">R$ 0,00</div>
-      <div class="dt-metrica-label">comprometido por mês</div>
+    <div class="dt-metrica-item" style="border-left-color:#1A6B35;">
+      <div class="dt-metrica-icone" style="background:rgba(26,107,53,.12);">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A6B35" stroke-width="2.3"><path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+      </div>
+      <div>
+        <div class="dt-metrica-num dt-tabular" id="dt-metrica-comprometido">R$ 0,00</div>
+        <div class="dt-metrica-label">comprometido por mês</div>
+      </div>
     </div>
-    <div class="dt-metrica-item">
-      <div class="dt-metrica-num dt-tabular${criticos > 0 ? ' critico' : ''}" id="dt-metrica-criticos">0</div>
-      <div class="dt-metrica-label">crítico(s) (≤ 10 dias)</div>
+    <div class="dt-metrica-item" style="border-left-color:${criticos > 0 ? '#c0392b' : 'var(--cinza-b)'};">
+      <div class="dt-metrica-icone" style="background:${criticos > 0 ? 'rgba(192,57,43,.12)' : 'var(--surface)'};">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${criticos > 0 ? '#c0392b' : 'var(--text-muted)'}" stroke-width="2.3"><path d="M12 9v4"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 17h.01"/></svg>
+      </div>
+      <div>
+        <div class="dt-metrica-num dt-tabular${criticos > 0 ? ' critico' : ''}" id="dt-metrica-criticos">0</div>
+        <div class="dt-metrica-label">crítico(s) (≤ 10 dias)</div>
+      </div>
     </div>
   `;
   animarNumero(document.getElementById('dt-metrica-ativos'), data.total_ativos, v => String(Math.round(v)));
   animarNumero(document.getElementById('dt-metrica-comprometido'), data.valor_mensal_total, v => `R$ ${fmtMoeda(v)}`);
   animarNumero(document.getElementById('dt-metrica-criticos'), criticos, v => String(Math.round(v)));
 
-  const coresTipo = { servico_continuado: '#1A3F6B', licenca: '#C97A00', locacao: '#1A6B35', pagamento_unico: '#9333ea' };
-  const labelTipo = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único' };
+  const coresTipo = { servico_continuado: '#1A3F6B', licenca: '#C97A00', locacao: '#1A6B35', pagamento_unico: '#9333ea', aquisicao_eventual: '#0E7490' };
+  const labelTipo = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único', aquisicao_eventual: 'Aquisição eventual' };
   const porTipo = data.contratos_por_tipo || [];
 
   const card = document.getElementById('dt-donut-tipo-card');
@@ -219,6 +263,24 @@ function renderMetricas(data) {
   dispararAnimacoes(contBarras);
 }
 
+// rgba translúcida a partir de um hex — só pra tingir o fundo do card com a
+// cor do farol (bem sutil), sem precisar de nova lib de cor.
+function hexRgba(hex, alpha) {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.substring(0, 2), 16), g = parseInt(h.substring(2, 4), 16), b = parseInt(h.substring(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+// Agrupa a fila por farol (pedido do Alex, 2026-12-28: "pode ser melhorada")
+// — em vez de uma lista plana, separa em seções por urgência com contagem,
+// cada seção mais vistosa quanto mais crítica.
+const GRUPOS_FILA = [
+  { label: 'Crítico', max: 10 },
+  { label: 'Urgente', max: 15 },
+  { label: 'Atenção', max: 30 },
+  { label: 'Monitorar', max: 60 },
+];
+
 function renderFilaAcao(alertas) {
   const el = document.getElementById('dt-fila-acao');
   if (!alertas || !alertas.length) {
@@ -226,12 +288,12 @@ function renderFilaAcao(alertas) {
     return;
   }
   const raio = 16, strokeW = 5, circunferencia = 2 * Math.PI * raio;
-  el.innerHTML = alertas.map(c => {
+  const cardHtml = c => {
     const f = farolInfo(c.dias_restantes);
     const txtDias = c.dias_restantes === 0 ? 'Vence hoje' : c.dias_restantes < 0 ? `Venceu há ${-c.dias_restantes}d` : `${c.dias_restantes} dia(s)`;
     const filled = Math.max(Math.min(c.dias_restantes / 60, 1), 0);
     const dash = filled * circunferencia;
-    return `<div class="dt-acao-card" style="border-left-color:${f.cor};">
+    return `<div class="dt-acao-card" style="border-left-color:${f.cor};background:${hexRgba(f.cor, .05)};">
       <div class="dt-acao-ring-wrap">
         <svg width="38" height="38" viewBox="0 0 38 38">
           <circle cx="19" cy="19" r="${raio}" fill="none" stroke="var(--surface-2)" stroke-width="${strokeW}"/>
@@ -246,8 +308,33 @@ function renderFilaAcao(alertas) {
       <span class="dt-acao-dias" style="color:${f.cor};">${txtDias}</span>
       <button class="btn btn-secondary btn-sm" onclick="location.href='detin-contratos.html?id=${c.id}'">Ver contrato</button>
     </div>`;
-  }).join('');
+  };
+
+  let restante = [...alertas];
+  const blocos = [];
+  GRUPOS_FILA.forEach(g => {
+    const doGrupo = restante.filter(c => c.dias_restantes <= g.max);
+    restante = restante.filter(c => c.dias_restantes > g.max);
+    if (!doGrupo.length) return;
+    const cor = farolInfo(doGrupo[0].dias_restantes).cor;
+    blocos.push(`
+      <div class="dt-acao-grupo-titulo">
+        <span class="dt-acao-grupo-dot" style="background:${cor};"></span>
+        ${g.label}
+        <span class="dt-acao-grupo-count">${doGrupo.length}</span>
+      </div>
+      ${doGrupo.map(cardHtml).join('')}
+    `);
+  });
+  el.innerHTML = blocos.join('');
+
   dispararAnimacoes(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    el.querySelectorAll('.dt-acao-card').forEach((card, i) => {
+      card.style.transitionDelay = `${Math.min(i * 35, 350)}ms`;
+      card.classList.add('in');
+    });
+  }));
 }
 
 document.addEventListener('DOMContentLoaded', carregarPainel);

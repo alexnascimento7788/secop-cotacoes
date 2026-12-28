@@ -34,6 +34,10 @@
     .dt-badge-pendencia { display: inline-flex; align-items: center; margin-top: 8px; padding: 4px 10px; border-radius: 20px; background: #fef9c3; color: #854d0e; font-size: 12px; font-weight: 700; cursor: pointer; }
     [data-theme="dark"] .dt-badge-pendencia { background: rgba(202,138,4,.22); color: #fde047; }
 
+    .dt-toggle-visao { display: inline-flex; background: var(--surface-2); border-radius: 20px; padding: 3px; flex-shrink: 0; }
+    .dt-toggle-visao button { border: none; background: none; padding: 5px 14px; border-radius: 16px; font-size: 11.5px; font-weight: 700; color: var(--text-muted); cursor: pointer; transition: background .2s, color .2s; }
+    .dt-toggle-visao button.ativo { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
     .dt-grid-central { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-bottom: 18px; }
     @media (max-width: 980px) { .dt-grid-central { grid-template-columns: 1fr; } }
 
@@ -54,22 +58,29 @@
 
     /* Linha do tempo */
     .dt-timeline { max-height: 480px; overflow-y: auto; }
-    .dt-tl-mes { display: flex; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--cinza-b); align-items: flex-start; }
+    .dt-tl-mes { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--cinza-b); align-items: flex-start; opacity: 0; transform: translateX(-6px); transition: opacity .45s cubic-bezier(.2,.7,.2,1), transform .45s cubic-bezier(.2,.7,.2,1), background .15s; }
+    .dt-tl-mes.in { opacity: 1; transform: translateX(0); }
     .dt-tl-mes:last-child { border-bottom: none; }
+    .dt-tl-mes:hover { background: var(--surface-2); }
     .dt-tl-mes.atual { background: var(--surface-2); margin: 0 -8px; padding: 9px 8px; border-radius: 8px; border-bottom: 1px solid transparent; }
-    .dt-tl-mes-label { flex: 0 0 90px; font-size: 12.5px; font-weight: 700; color: var(--text-muted); padding-top: 3px; text-transform: capitalize; }
+    .dt-tl-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; }
+    .dt-tl-mes-col { flex: 0 0 90px; padding-top: 3px; }
+    .dt-tl-mes-label { font-size: 12.5px; font-weight: 700; color: var(--text-muted); text-transform: capitalize; }
     .dt-tl-mes-label.vazio { color: #2563eb; }
+    .dt-tl-mes-valor { display: block; font-size: 10.5px; font-weight: 700; color: var(--text-subtle); margin-top: 1px; }
     .dt-tl-pilulas { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
-    .dt-pilula { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--cinza-b); background: var(--surface); white-space: nowrap; }
+    .dt-pilula { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--cinza-b); background: var(--surface); white-space: nowrap; transition: transform .12s, box-shadow .12s; }
+    .dt-pilula:hover { transform: translateY(-1px); box-shadow: 0 2px 6px rgba(0,0,0,.1); }
     .dt-tl-vazio { font-size: 12px; color: #2563eb; padding-top: 3px; }
 
     /* Situação atual */
-    .dt-metricas { display: flex; flex-direction: column; gap: 0; margin-bottom: 18px; }
-    .dt-metrica-item { padding: 10px 0; border-bottom: 1px solid var(--surface-2); }
-    .dt-metrica-item:last-child { border-bottom: none; }
-    .dt-metrica-num { font-size: 32px; font-weight: 800; line-height: 1.1; color: var(--text); }
+    .dt-metricas { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+    .dt-metrica-item { flex: 1 1 140px; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 9px; background: var(--surface-2); border-left: 3px solid var(--cinza-b); transition: transform .15s, box-shadow .15s; }
+    .dt-metrica-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+    .dt-metrica-icone { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+    .dt-metrica-num { font-size: 22px; font-weight: 800; line-height: 1.1; color: var(--text); }
     .dt-metrica-num.critico { color: #c0392b; }
-    .dt-metrica-label { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .dt-metrica-label { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
     .dt-mini-bar-row { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 12px; }
     .dt-mini-bar-label { flex: 0 0 132px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dt-mini-bar-track { flex: 1; height: 13px; background: var(--surface-2); border-radius: 7px; overflow: hidden; }
@@ -77,7 +88,13 @@
     .dt-mini-bar-valor { flex: 0 0 auto; font-weight: 700; color: var(--text); font-size: 12px; }
 
     /* Fila de ação */
-    .dt-acao-card { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border: 1px solid var(--cinza-b); border-left: 4px solid var(--cinza-b); border-radius: 8px; margin-bottom: 8px; }
+    .dt-acao-grupo-titulo { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin: 14px 0 8px; }
+    .dt-acao-grupo-titulo:first-child { margin-top: 0; }
+    .dt-acao-grupo-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .dt-acao-grupo-count { background: var(--surface-2); border-radius: 10px; padding: 1px 8px; font-weight: 700; }
+    .dt-acao-card { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border: 1px solid var(--cinza-b); border-left: 4px solid var(--cinza-b); border-radius: 8px; margin-bottom: 8px; opacity: 0; transform: translateY(6px); transition: opacity .4s cubic-bezier(.2,.7,.2,1), transform .4s cubic-bezier(.2,.7,.2,1), box-shadow .15s; }
+    .dt-acao-card.in { opacity: 1; transform: translateY(0); }
+    .dt-acao-card:hover { box-shadow: 0 3px 10px rgba(0,0,0,.08); }
     .dt-acao-ring-wrap { flex: 0 0 auto; position: relative; width: 38px; height: 38px; }
     .dt-acao-ring-wrap svg circle { transition: stroke-dasharray .9s cubic-bezier(.2,.8,.2,1); }
     .dt-acao-ring-dias { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; }
@@ -144,11 +161,17 @@
         </svg>
         <div class="dt-donut-center">
           <div class="dt-donut-valor dt-tabular" id="dt-valor-mensal">R$ 0,00</div>
-          <div class="dt-donut-label">POR MÊS</div>
+          <div class="dt-donut-label" id="dt-valor-mensal-sufixo">POR MÊS</div>
         </div>
       </div>
       <div class="dt-termometro-legenda">
-        <div class="dt-termometro-legenda-titulo">Comprometimento mensal por fornecedor</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div class="dt-termometro-legenda-titulo">Comprometimento por fornecedor</div>
+          <div class="dt-toggle-visao">
+            <button type="button" class="ativo" data-modo="mensal" onclick="alternarVisaoComprometimento('mensal')">Mensal</button>
+            <button type="button" data-modo="anual" onclick="alternarVisaoComprometimento('anual')">Anual</button>
+          </div>
+        </div>
         <div class="dt-termometro-anual" id="dt-valor-anual">Projeção anual: R$ 0,00</div>
         <div id="dt-legenda-fornecedor"></div>
         <span class="dt-badge-pendencia" id="dt-badge-pendencia" style="display:none;" onclick="location.href='detin-contratos.html'"></span>

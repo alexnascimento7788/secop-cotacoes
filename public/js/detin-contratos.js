@@ -34,14 +34,16 @@ function farolInfo(dias) {
   return { cor: '#9ca3af' };
 }
 
-const LABEL_TIPO = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único' };
+const LABEL_TIPO = { servico_continuado: 'Serviço contínuo', licenca: 'Licença', locacao: 'Locação', pagamento_unico: 'Pagamento único', aquisicao_eventual: 'Aquisição eventual' };
 const LABEL_STATUS = { ativo: 'Ativo', em_renovacao: 'Em renovação', encerrado: 'Encerrado', cancelado: 'Cancelado' };
 const BADGE_STATUS_CLASS = { ativo: 'aberto', em_renovacao: 'analise', encerrado: 'fechado', cancelado: 'cancelado' };
-const LABEL_ADITIVO = { prazo: 'Prazo', valor: 'Valor', objeto: 'Objeto', rescisao: 'Rescisão' };
+const LABEL_ADITIVO = { prazo: 'Prazo', valor: 'Valor', prazo_valor: 'Prazo e Valor', objeto: 'Objeto', rescisao: 'Rescisão' };
+const COR_ADITIVO = { prazo: '#1A3F6B', valor: '#1A6B35', prazo_valor: '#0E7490', objeto: '#7B2CBF', rescisao: '#c0392b' };
 
 let _contratos = [];
 let _setores = [];
 let _usuarios = [];
+let _modalidades = [];
 let _contratoEditandoId = null;
 let _linhaExpandidaId = null;
 const _aditivosCache = {};
@@ -173,12 +175,25 @@ function mudarAbaModalContrato(tab) {
 async function garantirListasCarregadas() {
   if (_setores.length || _usuarios.length) return;
   try {
-    const [sRes, uRes] = await Promise.all([fetch('/api/detin/setores'), fetch('/api/detin/usuarios')]);
+    const [sRes, uRes, mRes] = await Promise.all([fetch('/api/detin/setores'), fetch('/api/detin/usuarios'), fetch('/api/detin/modalidades')]);
     _setores = sRes.ok ? await sRes.json() : [];
     _usuarios = uRes.ok ? await uRes.json() : [];
+    _modalidades = mRes.ok ? await mRes.json() : [];
     document.getElementById('mc-setor').innerHTML = '<option value="">—</option>' + _setores.map(s => `<option value="${s.id}">${s.nome}</option>`).join('');
     document.getElementById('mc-responsavel').innerHTML = '<option value="">—</option>' + _usuarios.map(u => `<option value="${u.id}">${u.nome}</option>`).join('');
+    document.getElementById('mc-modalidade').innerHTML = '<option value="">—</option>' + _modalidades.map(m => `<option value="${m.valor}">${m.label}</option>`).join('');
   } catch {}
+}
+
+// Garante que o valor atual do contrato apareça selecionado mesmo que a
+// modalidade tenha sido desativada/removida do catálogo depois de gravada
+// (contrato antigo não pode "sumir" o dado por causa de uma limpeza no admin).
+function selecionarModalidade(valor) {
+  const sel = document.getElementById('mc-modalidade');
+  if (valor && !_modalidades.some(m => m.valor === valor)) {
+    sel.insertAdjacentHTML('beforeend', `<option value="${valor}">${valor} (inativa)</option>`);
+  }
+  sel.value = valor || '';
 }
 
 const CAMPOS_TEXTO_LIMPAR = ['mc-numero', 'mc-fornecedor', 'mc-sei', 'mc-data-assinatura', 'mc-data-inicio', 'mc-data-vencimento',
@@ -196,6 +211,39 @@ function limparFormContrato() {
   document.getElementById('mc-divergencia-aviso').style.display = 'none';
   document.getElementById('mcont-msg').textContent = '';
   document.getElementById('mc-anexo-status').textContent = '—';
+  document.getElementById('mcont-subtitulo').style.display = 'none';
+  document.getElementById('mcont-chip-status').style.display = 'none';
+  document.getElementById('mcont-chip-dias').style.display = 'none';
+}
+
+// Cabeçalho "arrojado" do modal (fornecedor + status + dias restantes) —
+// pedido do Alex, 2026-12-28. Só aparece ao editar (contrato novo ainda não
+// tem esses dados pra mostrar).
+function atualizarCabecalhoModal(c) {
+  document.getElementById('mcont-titulo').textContent = c.fornecedor || 'Contrato';
+  const sub = document.getElementById('mcont-subtitulo');
+  sub.textContent = `Nº ${c.numero_contrato || 'S/N'}`;
+  sub.style.display = '';
+
+  const chipStatus = document.getElementById('mcont-chip-status');
+  chipStatus.textContent = LABEL_STATUS[c.status] || c.status;
+  chipStatus.style.display = '';
+
+  const chipDias = document.getElementById('mcont-chip-dias');
+  if (c.data_vencimento) {
+    const f = farolInfo(c.dias_restantes);
+    const txt = c.dias_restantes === 0 ? 'Vence hoje' : c.dias_restantes < 0 ? `Venceu há ${-c.dias_restantes}d` : `${c.dias_restantes} dia(s)`;
+    chipDias.textContent = txt;
+    chipDias.style.background = hexRgbaClaro(f.cor);
+    chipDias.style.display = '';
+  } else {
+    chipDias.style.display = 'none';
+  }
+}
+function hexRgbaClaro(hex) {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.substring(0, 2), 16), g = parseInt(h.substring(2, 4), 16), b = parseInt(h.substring(4, 6), 16);
+  return `rgba(${r},${g},${b},.55)`;
 }
 
 async function abrirModalContratoNovo() {
@@ -220,13 +268,13 @@ async function abrirModalContratoEditar(id) {
 
   _contratoEditandoId = c.id;
   limparFormContrato();
-  document.getElementById('mcont-titulo').textContent = `Editar Contrato — ${c.numero_contrato || 'S/N'}`;
+  atualizarCabecalhoModal(c);
   document.getElementById('mc-numero').value = c.numero_contrato || '';
   document.getElementById('mc-fornecedor').value = c.fornecedor || '';
   document.getElementById('mc-setor').value = c.setor_id || '';
   document.getElementById('mc-responsavel').value = c.responsavel_id || '';
   document.getElementById('mc-tipo').value = c.tipo || 'servico_continuado';
-  document.getElementById('mc-modalidade').value = c.modalidade || '';
+  selecionarModalidade(c.modalidade);
   document.getElementById('mc-sei').value = c.numero_sei || '';
   document.getElementById('mc-status').value = c.status || 'ativo';
   document.getElementById('mc-permite-renovacao').value = c.permite_renovacao || '';
@@ -338,11 +386,15 @@ async function carregarAditivos(contratoId) {
     lista = res.ok ? await res.json() : [];
   } catch {}
   document.getElementById('mc-aditivos-lista').innerHTML = lista.length
-    ? lista.map(a => `<div class="dt-aditivo-item">
-        <strong>${a.numero_aditivo || '—'}</strong> · ${fmtBr(a.data)} · ${LABEL_ADITIVO[a.tipo] || a.tipo}
+    ? lista.map(a => {
+      const cor = COR_ADITIVO[a.tipo] || '#9ca3af';
+      return `<div class="dt-aditivo-item" style="border-left-color:${cor};">
+        <span class="dt-aditivo-tipo-dot" style="background:${cor};"></span>
+        <strong>${a.numero_aditivo || '—'}</strong> · ${fmtBr(a.data)} · <span style="color:${cor};font-weight:700;">${LABEL_ADITIVO[a.tipo] || a.tipo}</span>
         <span class="text-muted" style="flex:1;">${a.descricao || ''}</span>
         <button class="btn btn-danger btn-xs" onclick="excluirAditivo(${a.id},${contratoId})">Excluir</button>
-      </div>`).join('')
+      </div>`;
+    }).join('')
     : '<span class="text-muted" style="font-size:12px;">Nenhum aditivo registrado.</span>';
 }
 

@@ -59,6 +59,12 @@ router.get('/api/detin/usuarios', detin, requireRotina('detin-contratos', 'ver')
   `).all());
 });
 
+// Catálogo de Modalidade (cadastrável em Admin > Parâmetros, ver database.js)
+// — só os ativos, pra popular o <select> do formulário de contrato.
+router.get('/api/detin/modalidades', detin, requireRotina('detin-contratos', 'ver'), (req, res) => {
+  res.json(db.prepare(`SELECT valor, label FROM detin_modalidades WHERE ativo = 1 ORDER BY ordem`).all());
+});
+
 // Vínculo usuário↔setor pra trava de visibilidade (mesma tabela setor_usuarios
 // do PAC — reusada aqui com gate próprio do DETIN, ver restritoPorSetor acima).
 router.get('/api/detin/setores/:id/usuarios', detin, requireRotina('detin-contratos', 'alterar'), (req, res) => {
@@ -88,14 +94,21 @@ function montarPainelDados(req) {
   const encerrados = contratos.filter(c => c.status === 'encerrado');
 
   const valorMensal = c => (c.valor_mensal_efetivo != null ? c.valor_mensal_efetivo : c.valor_mensal) || 0;
+  // Anual "real" por contrato: usa o valor_anual cadastrado quando existe
+  // (contrato pode ter parcela anual que não é só mensal×12 — ex. reajuste no
+  // meio do ano), senão projeta mensal×12. Pedido do Alex, 2026-12-28: a
+  // visão mensal já existia, faltava a anual por fornecedor no mesmo donut.
+  const valorAnual = c => (c.valor_anual != null ? c.valor_anual : valorMensal(c) * 12) || 0;
   const valor_mensal_total = ativos.reduce((s, c) => s + valorMensal(c), 0);
   const valor_anual_projetado = valor_mensal_total * 12;
+  const valor_anual_real_total = ativos.reduce((s, c) => s + valorAnual(c), 0);
 
   const porFornecedor = {};
   ativos.forEach(c => {
-    porFornecedor[c.fornecedor] ??= { fornecedor: c.fornecedor, total: 0, valor_mensal: 0 };
+    porFornecedor[c.fornecedor] ??= { fornecedor: c.fornecedor, total: 0, valor_mensal: 0, valor_anual: 0 };
     porFornecedor[c.fornecedor].total++;
     porFornecedor[c.fornecedor].valor_mensal += valorMensal(c);
+    porFornecedor[c.fornecedor].valor_anual += valorAnual(c);
   });
 
   const porTipo = {};
@@ -114,8 +127,9 @@ function montarPainelDados(req) {
     const mes = new Date(base.getFullYear(), base.getMonth() + i, 1);
     const chave = `${mes.getFullYear()}-${String(mes.getMonth() + 1).padStart(2, '0')}`;
     const doMes = ativos.filter(c => c.data_vencimento && String(c.data_vencimento).slice(0, 7) === chave)
-      .map(c => ({ id: c.id, numero_contrato: c.numero_contrato, fornecedor: c.fornecedor, dias_restantes: diasRestantes(c.data_vencimento) }));
-    timeline.push({ ano: mes.getFullYear(), mes: mes.getMonth() + 1, contratos: doMes });
+      .map(c => ({ id: c.id, numero_contrato: c.numero_contrato, fornecedor: c.fornecedor, dias_restantes: diasRestantes(c.data_vencimento), valor_mensal: valorMensal(c) }));
+    const total_valor = doMes.reduce((s, c) => s + c.valor_mensal, 0);
+    timeline.push({ ano: mes.getFullYear(), mes: mes.getMonth() + 1, contratos: doMes, total_valor });
   }
 
   const pendencias = contratos.filter(c => !c.numero_contrato || !c.data_vencimento)
@@ -127,6 +141,7 @@ function montarPainelDados(req) {
     total_encerrados: encerrados.length,
     valor_mensal_total,
     valor_anual_projetado,
+    valor_anual_real_total,
     contratos_por_fornecedor: Object.values(porFornecedor).sort((a, b) => b.valor_mensal - a.valor_mensal),
     contratos_por_tipo: Object.entries(porTipo).map(([tipo, total]) => ({ tipo, total })),
     alertas: comAlerta,
