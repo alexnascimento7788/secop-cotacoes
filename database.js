@@ -2147,6 +2147,35 @@ function setupDb() {
     try { _db.prepare(`INSERT INTO config (chave, valor) VALUES ('detin_contratos_seed_aplicado', '1')`).run(); } catch {}
   }
 
+  // Modalidades de Contratação (DETIN) — pedido do Alex, 2026-12-28: faltava
+  // "Licitação" na lista fixa, e ele queria poder cadastrar novas opções sem
+  // mexer em código. Catálogo próprio (valor=chave técnica, label=exibição),
+  // gerenciado em Admin > Parâmetros (requireAdminSistema); a tela de
+  // contrato só lê os ativos via GET /api/detin/modalidades. Diferente de
+  // `tipo` (que tem cor/lógica de gráfico amarrada no código em 3 lugares —
+  // esse continua fixo).
+  _db.exec(`
+    CREATE TABLE IF NOT EXISTS detin_modalidades (
+      id     INTEGER PRIMARY KEY AUTOINCREMENT,
+      valor  TEXT    NOT NULL UNIQUE,
+      label  TEXT    NOT NULL,
+      ordem  INTEGER NOT NULL DEFAULT 0,
+      ativo  INTEGER NOT NULL DEFAULT 1
+    );
+  `);
+  if (!_db.prepare(`SELECT valor FROM config WHERE chave = 'detin_modalidades_seed_aplicado'`).get()) {
+    const insMod = _db.prepare(`INSERT INTO detin_modalidades (valor, label, ordem) VALUES (?, ?, ?)`);
+    [
+      ['dispensa', 'Dispensa'],
+      ['pregao', 'Pregão'],
+      ['licitacao', 'Licitação'],
+      ['inexigibilidade', 'Inexigibilidade'],
+      ['sem_licitacao', 'Sem licitação'],
+      ['outro', 'Outro'],
+    ].forEach(([valor, label], i) => { try { insMod.run(valor, label, i); } catch {} });
+    try { _db.prepare(`INSERT INTO config (chave, valor) VALUES ('detin_modalidades_seed_aplicado', '1')`).run(); } catch {}
+  }
+
   // Templates de alerta de vencimento (mesmo visual das outras rodadas, com o
   // logo do TI em vez do genérico) — enfileirados pelo job diário em
   // mailer.js (verificarVencimentosDetin). Igual ao bloco do PAC acima, roda
