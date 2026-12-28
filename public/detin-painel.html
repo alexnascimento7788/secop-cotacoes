@@ -23,8 +23,13 @@
     .dt-donut-valor { font-size: 20px; font-weight: 800; color: var(--text); line-height: 1.1; }
     .dt-donut-label { font-size: 10px; font-weight: 700; color: var(--text-subtle); letter-spacing: .3px; margin-top: 2px; }
     .dt-termometro-legenda { flex: 1; min-width: 0; }
-    .dt-termometro-legenda-titulo { font-size: 13.5px; font-weight: 700; color: var(--text); margin-bottom: 2px; }
-    .dt-termometro-anual { font-size: 12px; color: var(--text-muted); margin-bottom: 14px; }
+    .dt-termometro-legenda-titulo { font-size: 13.5px; font-weight: 700; color: var(--text); margin-bottom: 10px; }
+    .dt-indicadores-duplos { display: flex; align-items: center; gap: 18px; margin-bottom: 16px; }
+    .dt-indicador-bloco { display: flex; align-items: center; gap: 9px; }
+    .dt-indicador-dot { flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; }
+    .dt-indicador-valor { font-size: 19px; font-weight: 800; color: var(--text); line-height: 1.15; }
+    .dt-indicador-label { font-size: 10px; font-weight: 700; color: var(--text-subtle); letter-spacing: .3px; text-transform: uppercase; margin-top: 1px; }
+    .dt-indicador-divisor { width: 1px; align-self: stretch; background: var(--cinza-b); }
     .dt-legenda-linha { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
     .dt-legenda-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; }
     .dt-legenda-nome { flex: 0 0 180px; font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -33,10 +38,6 @@
     .dt-legenda-valor { flex: 0 0 84px; text-align: right; font-size: 12px; font-weight: 700; color: var(--text); }
     .dt-badge-pendencia { display: inline-flex; align-items: center; margin-top: 8px; padding: 4px 10px; border-radius: 20px; background: #fef9c3; color: #854d0e; font-size: 12px; font-weight: 700; cursor: pointer; }
     [data-theme="dark"] .dt-badge-pendencia { background: rgba(202,138,4,.22); color: #fde047; }
-
-    .dt-toggle-visao { display: inline-flex; background: var(--surface-2); border-radius: 20px; padding: 3px; flex-shrink: 0; }
-    .dt-toggle-visao button { border: none; background: none; padding: 5px 14px; border-radius: 16px; font-size: 11.5px; font-weight: 700; color: var(--text-muted); cursor: pointer; transition: background .2s, color .2s; }
-    .dt-toggle-visao button.ativo { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 
     .dt-grid-central { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-bottom: 18px; }
     @media (max-width: 980px) { .dt-grid-central { grid-template-columns: 1fr; } }
@@ -58,29 +59,37 @@
 
     /* Linha do tempo */
     .dt-timeline { max-height: 480px; overflow-y: auto; }
-    .dt-tl-mes { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--cinza-b); align-items: flex-start; opacity: 0; transform: translateX(-6px); transition: opacity .45s cubic-bezier(.2,.7,.2,1), transform .45s cubic-bezier(.2,.7,.2,1), background .15s; }
+    .dt-tl-mes { display: flex; gap: 12px; padding: 11px 8px; border-radius: 8px; align-items: center; opacity: 0; transform: translateX(-18px); transition: opacity .5s cubic-bezier(.2,.7,.2,1), transform .5s cubic-bezier(.2,.7,.2,1), background .15s, box-shadow .15s; }
     .dt-tl-mes.in { opacity: 1; transform: translateX(0); }
-    .dt-tl-mes:last-child { border-bottom: none; }
-    .dt-tl-mes:hover { background: var(--surface-2); }
-    .dt-tl-mes.atual { background: var(--surface-2); margin: 0 -8px; padding: 9px 8px; border-radius: 8px; border-bottom: 1px solid transparent; }
-    .dt-tl-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; }
-    .dt-tl-mes-col { flex: 0 0 90px; padding-top: 3px; }
-    .dt-tl-mes-label { font-size: 12.5px; font-weight: 700; color: var(--text-muted); text-transform: capitalize; }
+    .dt-tl-mes + .dt-tl-mes { margin-top: 2px; }
+    .dt-tl-mes:hover { background: var(--surface-2); box-shadow: 0 3px 10px rgba(0,0,0,.07); }
+    .dt-tl-mes.atual { background: linear-gradient(90deg, rgba(26,63,107,.07), transparent); }
+    .dt-tl-dot { flex: 0 0 10px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface-2); }
+    .dt-tl-mes-col { flex: 0 0 96px; }
+    .dt-tl-mes-label { font-size: 12.5px; font-weight: 700; color: var(--text); text-transform: capitalize; }
     .dt-tl-mes-label.vazio { color: #2563eb; }
-    .dt-tl-mes-valor { display: block; font-size: 10.5px; font-weight: 700; color: var(--text-subtle); margin-top: 1px; }
+    .dt-tl-mes-valor { display: block; font-size: 10.5px; font-weight: 700; color: var(--text-subtle); margin-top: 2px; }
+    .dt-tl-barra { display: block; margin-top: 4px; width: 80px; height: 4px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
+    .dt-tl-barra-fill { display: block; height: 100%; border-radius: 2px; width: 0; transition: width 1s cubic-bezier(.2,.8,.2,1); }
     .dt-tl-pilulas { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
     .dt-pilula { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--cinza-b); background: var(--surface); white-space: nowrap; transition: transform .12s, box-shadow .12s; }
     .dt-pilula:hover { transform: translateY(-1px); box-shadow: 0 2px 6px rgba(0,0,0,.1); }
-    .dt-tl-vazio { font-size: 12px; color: #2563eb; padding-top: 3px; }
+    .dt-tl-vazio { font-size: 12px; color: #2563eb; }
+    .dt-tl-badge-atual { flex: 0 0 auto; font-size: 9.5px; font-weight: 800; letter-spacing: .3px; color: #1A3F6B; background: rgba(26,63,107,.12); padding: 3px 9px; border-radius: 10px; white-space: nowrap; }
+    [data-theme="dark"] .dt-tl-badge-atual { color: #8FB3DA; background: rgba(143,179,218,.16); }
 
     /* Situação atual */
-    .dt-metricas { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
-    .dt-metrica-item { flex: 1 1 140px; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 9px; background: var(--surface-2); border-left: 3px solid var(--cinza-b); transition: transform .15s, box-shadow .15s; }
-    .dt-metrica-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.08); }
-    .dt-metrica-icone { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
-    .dt-metrica-num { font-size: 22px; font-weight: 800; line-height: 1.1; color: var(--text); }
+    .dt-metricas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+    @media (max-width: 1180px) { .dt-metricas { grid-template-columns: 1fr; } }
+    .dt-metrica-item { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: var(--surface-2); transition: transform .18s, box-shadow .18s; }
+    .dt-metrica-item::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--cor-acento, var(--cinza-b)); }
+    .dt-metrica-item:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(0,0,0,.1); }
+    .dt-metrica-icone { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+    .dt-metrica-icone.pulse { animation: dtPulse 1.8s ease-in-out infinite; }
+    @keyframes dtPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(192,57,43,.35); } 50% { box-shadow: 0 0 0 7px rgba(192,57,43,0); } }
+    .dt-metrica-num { font-size: 28px; font-weight: 800; line-height: 1.1; color: var(--text); }
     .dt-metrica-num.critico { color: #c0392b; }
-    .dt-metrica-label { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .dt-metrica-label { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
     .dt-mini-bar-row { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 12px; }
     .dt-mini-bar-label { flex: 0 0 132px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dt-mini-bar-track { flex: 1; height: 13px; background: var(--surface-2); border-radius: 7px; overflow: hidden; }
@@ -161,18 +170,28 @@
         </svg>
         <div class="dt-donut-center">
           <div class="dt-donut-valor dt-tabular" id="dt-valor-mensal">R$ 0,00</div>
-          <div class="dt-donut-label" id="dt-valor-mensal-sufixo">POR MÊS</div>
+          <div class="dt-donut-label">POR MÊS</div>
         </div>
       </div>
       <div class="dt-termometro-legenda">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <div class="dt-termometro-legenda-titulo">Comprometimento por fornecedor</div>
-          <div class="dt-toggle-visao">
-            <button type="button" class="ativo" data-modo="mensal" onclick="alternarVisaoComprometimento('mensal')">Mensal</button>
-            <button type="button" data-modo="anual" onclick="alternarVisaoComprometimento('anual')">Anual</button>
+        <div class="dt-termometro-legenda-titulo">Comprometimento por fornecedor</div>
+        <div class="dt-indicadores-duplos">
+          <div class="dt-indicador-bloco">
+            <span class="dt-indicador-dot" style="background:#1A3F6B;"></span>
+            <div>
+              <div class="dt-indicador-valor dt-tabular" id="dt-valor-mensal-dup">R$ 0,00</div>
+              <div class="dt-indicador-label">Mensal</div>
+            </div>
+          </div>
+          <div class="dt-indicador-divisor"></div>
+          <div class="dt-indicador-bloco">
+            <span class="dt-indicador-dot" style="background:#C97A00;"></span>
+            <div>
+              <div class="dt-indicador-valor dt-tabular" id="dt-valor-anual-num">R$ 0,00</div>
+              <div class="dt-indicador-label">Anual</div>
+            </div>
           </div>
         </div>
-        <div class="dt-termometro-anual" id="dt-valor-anual">Projeção anual: R$ 0,00</div>
         <div id="dt-legenda-fornecedor"></div>
         <span class="dt-badge-pendencia" id="dt-badge-pendencia" style="display:none;" onclick="location.href='detin-contratos.html'"></span>
       </div>

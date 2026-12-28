@@ -26,11 +26,23 @@
 
     .dt-expand-btn { background: none; border: none; cursor: pointer; color: var(--text-subtle); padding: 4px; display: inline-flex; align-items: center; justify-content: center; transition: transform .15s; }
     .dt-expand-btn.aberto { transform: rotate(90deg); color: var(--text); }
-    .dt-row-clicavel { cursor: pointer; }
-    .dt-row-clicavel:hover { background: var(--surface-2); }
     .dt-venc-bar { display: block; margin-top: 4px; width: 78px; height: 5px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
     .dt-venc-bar-fill { display: block; height: 100%; border-radius: 3px; }
-    .dt-detalhe-row td { background: var(--surface-2); padding: 14px 20px 16px 44px !important; border-bottom: 1px solid var(--cinza-b); }
+
+    /* Grid de contratos em "cartões de linha" — pedido do Alex, 2026-12-28:
+       "a grid é muito simples, queria algo mais arrojado". */
+    .table-wrap table.dt-tabela-contratos { border-collapse: separate; border-spacing: 0 10px; }
+    .dt-tabela-contratos thead th { border-bottom: none; padding-bottom: 8px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--text-subtle); }
+    .dt-tabela-contratos tbody tr.dt-row-clicavel { cursor: pointer; transition: box-shadow .15s, transform .12s; }
+    .dt-tabela-contratos tbody tr.dt-row-clicavel td { background: var(--surface); border-top: 1px solid var(--cinza-b); border-bottom: 1px solid var(--cinza-b); padding: 13px 12px; }
+    .dt-tabela-contratos tbody tr.dt-row-clicavel td:first-child { border-left: 1px solid var(--cinza-b); border-top-left-radius: 12px; border-bottom-left-radius: 12px; }
+    .dt-tabela-contratos tbody tr.dt-row-clicavel td:last-child { border-right: 1px solid var(--cinza-b); border-top-right-radius: 12px; border-bottom-right-radius: 12px; }
+    .dt-tabela-contratos tbody tr.dt-row-clicavel:hover td { background: var(--surface-2); box-shadow: 0 6px 18px rgba(0,0,0,.08); }
+    .dt-fornecedor-cel { display: flex; align-items: center; gap: 10px; }
+    .dt-fornecedor-avatar { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 800; }
+    .dt-fornecedor-nome { font-weight: 700; color: var(--text); }
+    .dt-numero-contrato { font-weight: 700; color: var(--text); }
+    .dt-tabela-contratos tbody tr.dt-detalhe-row td { border-radius: 12px !important; border: 1px solid var(--cinza-b); background: var(--surface-2); padding: 14px 20px 16px 20px !important; }
     .dt-detalhe-grid { display: flex; gap: 30px; flex-wrap: wrap; align-items: flex-start; font-size: 12.5px; }
     .dt-detalhe-campo-label { font-size: 10.5px; font-weight: 700; color: var(--text-muted); margin-bottom: 3px; text-transform: uppercase; letter-spacing: .3px; }
     .dt-detalhe-campo-valor { color: var(--text); font-weight: 600; }
@@ -156,7 +168,7 @@
       </div>
 
       <div class="table-wrap">
-        <table>
+        <table class="dt-tabela-contratos">
           <thead><tr>
             <th style="width:28px;"></th><th>Nº Contrato</th><th>Fornecedor</th><th>Objeto</th><th>Tipo</th>
             <th>Vencimento</th><th>Valor Mensal</th><th>Status</th><th></th>
