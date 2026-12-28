@@ -115,32 +115,34 @@ async function carregarPainel() {
   }
 }
 
-// Mensal e anual lado a lado, sempre os dois visíveis — pedido do Alex,
-// 2026-12-28 (substituiu o toggle Mensal/Anual: "não um botão pra ficar
-// mudando").
-function renderTermometro(data) {
-  const fornecedores = data.contratos_por_fornecedor || [];
-  const card = document.getElementById('dt-termometro-card');
+// Mensal e Anual como 2 indicadores de verdade — cada um com seu próprio
+// donut e legenda por fornecedor — pedido do Alex, 2026-12-28: "falamos 2
+// valores e temos apenas um gráfico mostrando somente 1".
+function renderDonutFornecedor(fornecedores, campo, groupId, valorId, legendaId, totalEl) {
+  const raio = 56, strokeW = 17;
+  const { html } = montarDonut(fornecedores, f => f[campo], (f, i) => PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length], raio, strokeW, 71);
+  document.getElementById(groupId).innerHTML = html;
+  animarNumero(document.getElementById(valorId), totalEl, v => `R$ ${fmtMoeda(v)}`);
 
-  const raio = 70, strokeW = 20;
-  const { html } = montarDonut(fornecedores, f => f.valor_mensal, (f, i) => PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length], raio, strokeW, 88);
-  document.getElementById('dt-donut-fornecedor').innerHTML = html;
-
-  animarNumero(document.getElementById('dt-donut-qtd-fornecedores'), fornecedores.length, v => String(Math.round(v)));
-  animarNumero(document.getElementById('dt-valor-mensal-dup'), data.valor_mensal_total, v => `R$ ${fmtMoeda(v)}`);
-  animarNumero(document.getElementById('dt-valor-anual-num'), data.valor_anual_real_total, v => `R$ ${fmtMoeda(v)}`);
-
-  const maxFornecedor = Math.max(...fornecedores.map(f => f.valor_mensal), 1);
-  document.getElementById('dt-legenda-fornecedor').innerHTML = fornecedores.map((f, i) => {
+  const maxFornecedor = Math.max(...fornecedores.map(f => f[campo]), 1);
+  document.getElementById(legendaId).innerHTML = fornecedores.map((f, i) => {
     const cor = PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length];
-    const pct = Math.max((f.valor_mensal / maxFornecedor) * 100, 2);
+    const pct = Math.max((f[campo] / maxFornecedor) * 100, 2);
     return `<div class="dt-legenda-linha">
       <span class="dt-legenda-dot" style="background:${cor};"></span>
       <span class="dt-legenda-nome" title="${f.fornecedor}">${f.fornecedor}</span>
       <span class="dt-legenda-track"><span class="dt-legenda-fill" style="background:${cor};" data-width-final="${pct}%"></span></span>
-      <span class="dt-legenda-valor dt-tabular">R$ ${fmtMoeda(f.valor_mensal)}</span>
+      <span class="dt-legenda-valor dt-tabular">R$ ${fmtMoeda(f[campo])}</span>
     </div>`;
   }).join('') || '<div class="text-muted" style="font-size:12px;">Sem contratos com valor cadastrado.</div>';
+}
+
+function renderTermometro(data) {
+  const fornecedores = data.contratos_por_fornecedor || [];
+  const card = document.getElementById('dt-termometro-card');
+
+  renderDonutFornecedor(fornecedores, 'valor_mensal', 'dt-donut-mensal', 'dt-valor-mensal', 'dt-legenda-mensal', data.valor_mensal_total);
+  renderDonutFornecedor(fornecedores, 'valor_anual', 'dt-donut-anual', 'dt-valor-anual-num', 'dt-legenda-anual', data.valor_anual_real_total);
 
   const badge = document.getElementById('dt-badge-pendencia');
   if (data.pendencias && data.pendencias.length) {
