@@ -16,27 +16,28 @@
     .dt-fade-in { opacity: 0; transform: translateY(8px); transition: opacity .6s cubic-bezier(.2,.7,.2,1), transform .6s cubic-bezier(.2,.7,.2,1); }
     .dt-fade-in.in { opacity: 1; transform: translateY(0); }
 
-    .dt-termometro-card { background: var(--surface); border: 1px solid var(--cinza-b); border-radius: 10px; padding: 24px 26px; margin-bottom: 18px; display: flex; align-items: center; gap: 30px; }
-    .dt-donut-wrap { flex: 0 0 auto; position: relative; width: 176px; height: 176px; }
+    .dt-termometro-card { background: var(--surface); border: 1px solid var(--cinza-b); border-radius: 10px; padding: 24px 26px; margin-bottom: 18px; }
+    .dt-termometro-titulo { font-size: 13.5px; font-weight: 700; color: var(--text); margin-bottom: 18px; }
+    .dt-termometro-duplo { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+    @media (max-width: 980px) { .dt-termometro-duplo { grid-template-columns: 1fr; } }
+    .dt-termometro-coluna + .dt-termometro-coluna { border-left: 1px solid var(--cinza-b); padding-left: 28px; }
+    @media (max-width: 980px) { .dt-termometro-coluna + .dt-termometro-coluna { border-left: none; padding-left: 0; border-top: 1px solid var(--cinza-b); padding-top: 22px; } }
+    .dt-termometro-coluna-header { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px; color: var(--text-muted); margin-bottom: 16px; }
+    .dt-termometro-coluna-dot { width: 9px; height: 9px; border-radius: 50%; }
+    .dt-termometro-coluna-corpo { display: flex; align-items: center; gap: 22px; }
+    .dt-donut-wrap { flex: 0 0 auto; position: relative; width: 142px; height: 142px; }
     .dt-donut-wrap svg circle { transition: stroke-dasharray .9s cubic-bezier(.2,.8,.2,1), stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1); }
-    .dt-donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-    .dt-donut-valor { font-size: 20px; font-weight: 800; color: var(--text); line-height: 1.1; }
-    .dt-donut-label { font-size: 10px; font-weight: 700; color: var(--text-subtle); letter-spacing: .3px; margin-top: 2px; }
+    .dt-donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 14px; }
+    .dt-donut-valor { font-size: 14px; font-weight: 800; color: var(--text); line-height: 1.2; max-width: 100px; }
+    .dt-donut-label { font-size: 9px; font-weight: 700; color: var(--text-subtle); letter-spacing: .3px; margin-top: 2px; }
     .dt-termometro-legenda { flex: 1; min-width: 0; }
-    .dt-termometro-legenda-titulo { font-size: 13.5px; font-weight: 700; color: var(--text); margin-bottom: 10px; }
-    .dt-indicadores-duplos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
-    .dt-indicador-card { position: relative; overflow: hidden; display: flex; align-items: center; gap: 11px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); }
-    .dt-indicador-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--cor-acento, var(--cinza-b)); }
-    .dt-indicador-icone { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
-    .dt-indicador-valor { font-size: 17px; font-weight: 800; color: var(--text); line-height: 1.15; }
-    .dt-indicador-label { font-size: 10.5px; font-weight: 700; color: var(--text-subtle); letter-spacing: .2px; margin-top: 1px; }
-    .dt-legenda-linha { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
-    .dt-legenda-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; }
-    .dt-legenda-nome { flex: 0 0 180px; font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .dt-legenda-track { flex: 1; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+    .dt-legenda-linha { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .dt-legenda-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; }
+    .dt-legenda-nome { flex: 0 0 96px; font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dt-legenda-track { flex: 1; height: 7px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
     .dt-legenda-fill { display: block; height: 100%; border-radius: 4px; width: 0; transition: width .9s cubic-bezier(.2,.8,.2,1); }
-    .dt-legenda-valor { flex: 0 0 84px; text-align: right; font-size: 12px; font-weight: 700; color: var(--text); }
-    .dt-badge-pendencia { display: inline-flex; align-items: center; margin-top: 8px; padding: 4px 10px; border-radius: 20px; background: #fef9c3; color: #854d0e; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .dt-legenda-valor { flex: 0 0 76px; text-align: right; font-size: 11.5px; font-weight: 700; color: var(--text); }
+    .dt-badge-pendencia { display: inline-flex; align-items: center; margin-top: 18px; padding: 4px 10px; border-radius: 20px; background: #fef9c3; color: #854d0e; font-size: 12px; font-weight: 700; cursor: pointer; }
     [data-theme="dark"] .dt-badge-pendencia { background: rgba(202,138,4,.22); color: #fde047; }
 
     .dt-grid-central { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-bottom: 18px; }
@@ -161,43 +162,46 @@
       </div>
     </div>
 
-    <!-- Comprometimento mensal (donut por fornecedor) -->
+    <!-- Comprometimento por fornecedor: 2 indicadores separados, cada um com seu
+         próprio donut — pedido do Alex, 2026-12-28: "temos apenas um gráfico
+         mostrando somente 1" (valor). -->
     <div class="dt-termometro-card dt-fade-in" id="dt-termometro-card">
-      <div class="dt-donut-wrap">
-        <svg width="176" height="176" viewBox="0 0 176 176">
-          <circle cx="88" cy="88" r="70" fill="none" stroke="var(--surface-2)" stroke-width="20"/>
-          <g id="dt-donut-fornecedor" transform="rotate(-90 88 88)"></g>
-        </svg>
-        <div class="dt-donut-center">
-          <div class="dt-donut-valor dt-tabular" id="dt-donut-qtd-fornecedores">0</div>
-          <div class="dt-donut-label">FORNECEDORES</div>
-        </div>
-      </div>
-      <div class="dt-termometro-legenda">
-        <div class="dt-termometro-legenda-titulo">Comprometimento por fornecedor</div>
-        <div class="dt-indicadores-duplos">
-          <div class="dt-indicador-card" style="--cor-acento:#1A3F6B;">
-            <div class="dt-indicador-icone" style="background:rgba(26,63,107,.14);">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A3F6B" stroke-width="2.3"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+      <div class="dt-termometro-titulo">Comprometimento por fornecedor</div>
+      <div class="dt-termometro-duplo">
+        <div class="dt-termometro-coluna">
+          <div class="dt-termometro-coluna-header"><span class="dt-termometro-coluna-dot" style="background:#1A3F6B;"></span>Mensal</div>
+          <div class="dt-termometro-coluna-corpo">
+            <div class="dt-donut-wrap">
+              <svg width="142" height="142" viewBox="0 0 142 142">
+                <circle cx="71" cy="71" r="56" fill="none" stroke="var(--surface-2)" stroke-width="17"/>
+                <g id="dt-donut-mensal" transform="rotate(-90 71 71)"></g>
+              </svg>
+              <div class="dt-donut-center">
+                <div class="dt-donut-valor dt-tabular" id="dt-valor-mensal">R$ 0,00</div>
+                <div class="dt-donut-label">POR MÊS</div>
+              </div>
             </div>
-            <div>
-              <div class="dt-indicador-valor dt-tabular" id="dt-valor-mensal-dup">R$ 0,00</div>
-              <div class="dt-indicador-label">Comprometimento mensal</div>
-            </div>
-          </div>
-          <div class="dt-indicador-card" style="--cor-acento:#C97A00;">
-            <div class="dt-indicador-icone" style="background:rgba(201,122,0,.14);">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C97A00" stroke-width="2.3"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4M3 16h18"/></svg>
-            </div>
-            <div>
-              <div class="dt-indicador-valor dt-tabular" id="dt-valor-anual-num">R$ 0,00</div>
-              <div class="dt-indicador-label">Comprometimento anual</div>
-            </div>
+            <div class="dt-termometro-legenda" id="dt-legenda-mensal"></div>
           </div>
         </div>
-        <div id="dt-legenda-fornecedor"></div>
-        <span class="dt-badge-pendencia" id="dt-badge-pendencia" style="display:none;" onclick="location.href='detin-contratos.html'"></span>
+        <div class="dt-termometro-coluna">
+          <div class="dt-termometro-coluna-header"><span class="dt-termometro-coluna-dot" style="background:#C97A00;"></span>Anual</div>
+          <div class="dt-termometro-coluna-corpo">
+            <div class="dt-donut-wrap">
+              <svg width="142" height="142" viewBox="0 0 142 142">
+                <circle cx="71" cy="71" r="56" fill="none" stroke="var(--surface-2)" stroke-width="17"/>
+                <g id="dt-donut-anual" transform="rotate(-90 71 71)"></g>
+              </svg>
+              <div class="dt-donut-center">
+                <div class="dt-donut-valor dt-tabular" id="dt-valor-anual-num">R$ 0,00</div>
+                <div class="dt-donut-label">POR ANO</div>
+              </div>
+            </div>
+            <div class="dt-termometro-legenda" id="dt-legenda-anual"></div>
+          </div>
+        </div>
       </div>
+      <span class="dt-badge-pendencia" id="dt-badge-pendencia" style="display:none;" onclick="location.href='detin-contratos.html'"></span>
     </div>
 
     <div class="dt-grid-central">
