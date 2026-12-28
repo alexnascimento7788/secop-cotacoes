@@ -126,7 +126,7 @@ function renderTermometro(data) {
   const { html } = montarDonut(fornecedores, f => f.valor_mensal, (f, i) => PALETA_FORNECEDOR[i % PALETA_FORNECEDOR.length], raio, strokeW, 88);
   document.getElementById('dt-donut-fornecedor').innerHTML = html;
 
-  animarNumero(document.getElementById('dt-valor-mensal'), data.valor_mensal_total, v => `R$ ${fmtMoeda(v)}`);
+  animarNumero(document.getElementById('dt-donut-qtd-fornecedores'), fornecedores.length, v => String(Math.round(v)));
   animarNumero(document.getElementById('dt-valor-mensal-dup'), data.valor_mensal_total, v => `R$ ${fmtMoeda(v)}`);
   animarNumero(document.getElementById('dt-valor-anual-num'), data.valor_anual_real_total, v => `R$ ${fmtMoeda(v)}`);
 
