@@ -23,11 +23,27 @@ router.get('/api/boletim/painel', requireAuth, MOD(), requireRotina('boletim-pai
   `).all();
   const porMercado = Object.fromEntries(ultimasOk.map(u => [u.mercado_codigo, u.ultima_sincronizacao]));
 
-  const falhasRecentes = boletimDb.prepare(`
-    SELECT l.*, m.cidade FROM boletim_sync_log l
+  // Agrupado por mercado (não por linha): uma mesma falha de Gateway gera 1
+  // registro de erro por dia da carga inicial, então listar cru vira uma
+  // parede de linhas repetidas. Aqui cada mercado com falha vira 1 indicador
+  // (qtd. de falhas, período, erro mais recente, se já foi resolvido).
+  const falhasPorMercado = boletimDb.prepare(`
+    SELECT l.mercado_codigo, m.cidade,
+      COUNT(*) AS qtd_falhas,
+      MIN(l.criado_em) AS primeira_falha,
+      MAX(l.criado_em) AS ultima_falha
+    FROM boletim_sync_log l
     JOIN boletim_mercados m ON m.codigo = l.mercado_codigo
-    WHERE l.status = 'erro' ORDER BY l.id DESC LIMIT 10
-  `).all();
+    WHERE l.status = 'erro'
+    GROUP BY l.mercado_codigo
+    ORDER BY ultima_falha DESC
+  `).all().map(f => {
+    const ultimoErro = boletimDb.prepare(`
+      SELECT erro FROM boletim_sync_log WHERE mercado_codigo = ? AND status = 'erro' ORDER BY id DESC LIMIT 1
+    `).get(f.mercado_codigo)?.erro;
+    const ultimaOk = porMercado[f.mercado_codigo];
+    return { ...f, ultimo_erro: ultimoErro, resolvido: !!(ultimaOk && ultimaOk > f.ultima_falha) };
+  });
 
   const hoje = hojeIso();
   const requisicoesHoje = boletimDb.prepare(`SELECT COUNT(*) AS n FROM boletim_consumo_log WHERE date(criado_em) = ?`).get(hoje).n;
@@ -35,7 +51,7 @@ router.get('/api/boletim/painel', requireAuth, MOD(), requireRotina('boletim-pai
 
   res.json({
     mercados: mercados.map(m => ({ codigo: m.codigo, cidade: m.cidade, ultima_sincronizacao: porMercado[m.codigo] || null })),
-    falhas_recentes: falhasRecentes,
+    falhas_recentes: falhasPorMercado,
     requisicoes_hoje: requisicoesHoje,
     parceiros_ativos: parceirosAtivos,
     carga_inicial_em_andamento: cargaEmAndamento(),

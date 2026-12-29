@@ -28,6 +28,8 @@ async function carregarPainel() {
   let d;
   try { d = await (await fetch('/api/boletim/painel')).json(); } catch { toast('Erro ao carregar o painel.', 'erro'); return; }
 
+  const abertas = d.falhas_recentes.filter(f => !f.resolvido).length;
+
   document.getElementById('bo-cards').innerHTML = `
     <div class="metric-card metric-cotacao">
       <div class="metric-card-top"><span class="metric-icon">🌎</span><span class="metric-label">Mercados</span></div>
@@ -44,10 +46,10 @@ async function carregarPainel() {
       <div class="metric-value metric-val-aprovacao">${d.requisicoes_hoje}</div>
       <div class="metric-hint">na API externa</div>
     </div>
-    <div class="metric-card ${d.falhas_recentes.length ? 'metric-parado' : 'metric-concluido'}">
-      <div class="metric-card-top"><span class="metric-icon">${d.falhas_recentes.length ? '⚠️' : '✅'}</span><span class="metric-label">Falhas recentes</span></div>
-      <div class="metric-value ${d.falhas_recentes.length ? 'metric-val-parado' : 'metric-val-concluido'}">${d.falhas_recentes.length}</div>
-      <div class="metric-hint">${d.carga_inicial_em_andamento ? 'carga inicial em andamento' : 'últimas 10 tentativas'}</div>
+    <div class="metric-card ${abertas ? 'metric-parado' : 'metric-concluido'}">
+      <div class="metric-card-top"><span class="metric-icon">${abertas ? '⚠️' : '✅'}</span><span class="metric-label">Mercados com falha</span></div>
+      <div class="metric-value ${abertas ? 'metric-val-parado' : 'metric-val-concluido'}">${abertas}</div>
+      <div class="metric-hint">${d.carga_inicial_em_andamento ? 'carga inicial em andamento' : 'de ' + d.mercados.length + ' monitorados'}</div>
     </div>
   `;
 
@@ -60,15 +62,18 @@ async function carregarPainel() {
     </tr>`;
   }).join('');
 
-  document.getElementById('bo-falhas-tbody').innerHTML = d.falhas_recentes.length
-    ? d.falhas_recentes.map(f => `<tr>
-        <td>${f.cidade}</td>
-        <td>${f.data_boletim}</td>
-        <td>${f.tipo}</td>
-        <td class="text-red">${f.erro || '—'}</td>
-        <td>${fmtDataHora(f.criado_em)}</td>
-      </tr>`).join('')
-    : `<tr><td colspan="5" class="text-muted">Nenhuma falha recente.</td></tr>`;
+  document.getElementById('bo-falhas-grid').innerHTML = d.falhas_recentes.length
+    ? d.falhas_recentes.map(f => `
+        <div class="bo-falha-card ${f.resolvido ? 'resolvida' : 'aberta'}">
+          <div class="bo-falha-top">
+            <span class="bo-falha-cidade">${f.cidade}</span>
+            <span class="badge ${f.resolvido ? 'badge-concluido' : 'badge-parado'}">${f.resolvido ? 'Resolvida' : f.qtd_falhas + (f.qtd_falhas === 1 ? ' falha' : ' falhas')}</span>
+          </div>
+          <div class="bo-falha-erro" title="${(f.ultimo_erro || '').replace(/"/g, '&quot;')}">${f.ultimo_erro || '—'}</div>
+          <div class="bo-falha-periodo">${f.qtd_falhas === 1 ? fmtDataHora(f.primeira_falha) : fmtDataHora(f.primeira_falha) + ' → ' + fmtDataHora(f.ultima_falha)}</div>
+        </div>
+      `).join('')
+    : `<div class="text-muted">Nenhuma falha recente.</div>`;
 }
 
 document.addEventListener('DOMContentLoaded', carregarPainel);
