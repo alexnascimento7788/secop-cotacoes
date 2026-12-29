@@ -97,6 +97,11 @@ const ROTINA_PAGINAS = {
   'detin-analise': '/detin-analise.html',
   'consulta': '/concessionarios-cadastro.html',
   'comunicacao-parcelamento': '/cpl-comunicacao.html',
+  'boletim-painel': '/boletim-painel.html',
+  'boletim-sincronizacao': '/boletim-sincronizacao.html',
+  'boletim-parceiros': '/boletim-parceiros.html',
+  'boletim-consumo': '/boletim-consumo.html',
+  'boletim-dados': '/boletim-dados.html',
 };
 
 async function _aplicarRotina(user) {

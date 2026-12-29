@@ -48,12 +48,22 @@ app.use('/api', (req, res, next) => {
 // usa depois de autenticado) e /api/secad/relatorios/publico/* (página
 // pública sem login, pedido do Alex 2026-10-26 — ver
 // routes/secad-relatorios.js; o controle de acesso ali é por telefone/
-// aparelho aprovado no Admin, não por sessão).
+// aparelho aprovado no Admin, não por sessão). /api-externa/* (Boletim de
+// Preços pro parceiro) nem passa por aqui — ver comentário mais abaixo.
 app.use('/api', (req, res, next) => {
   if (req.path.startsWith('/auth/') || req.path === '/version'
       || req.path.startsWith('/secad/relatorios/publico/')) return next();
   requireAuth(req, res, next);
 });
+
+// /api-externa/* fica FORA de /api/ de propósito (prefixo próprio, isolado):
+// `app.use('/api', ...)` do Express só intercepta o path /api OU /api/algo
+// (fronteira de segmento), nunca /api-externa/algo — confirmado isoladamente
+// antes de registrar. Por isso nem passa pelos 2 middlewares globais de
+// /api/ logo acima (cache/Vary e requireAuth) nem pelo guard de "consulta"
+// mais abaixo: tem autenticação própria por chave (ver autenticarParceiro em
+// routes/boletim-externa.js), nunca sessão/cookie de usuário do sistema.
+app.use(require('./routes/boletim-externa'));
 
 // Somente leitura para o perfil "consulta" (CONSULTA_POST_OK vem de ./middleware)
 app.use('/api', (req, res, next) => {
@@ -277,6 +287,11 @@ app.use(require('./routes/pac-concessionarios'));
 // Rotas do DETIN (Gestão de Contratos) — ver routes/detin.js
 app.use(require('./routes/detin'));
 
+// Administração da API do Boletim de Preços (módulo 'boletim-api', sessão
+// normal) — ver routes/boletim-api.js. A API que o parceiro consome é
+// routes/boletim-externa.js, registrada à parte mais acima.
+app.use(require('./routes/boletim-api'));
+
 // Rotas do módulo Concessionários Cadastro — ver routes/concessionarios-cadastro.js
 app.use(require('./routes/concessionarios-cadastro'));
 
@@ -351,4 +366,8 @@ app.listen(PORT, '0.0.0.0', () => {
   // Sincronização de concessionários via CeasaConecta-Gateway (ver
   // secad-gateway-sync.js) — mesmo padrão de motor em background do mailer.
   require('./secad-gateway-sync').iniciarSincronizacao();
+  // Sincronização recorrente do Boletim de Preços (ver boletim-sync.js) —
+  // mesmo padrão. A carga inicial (1 ano) NUNCA dispara sozinha aqui: só
+  // manualmente, pela tela de administração (Sincronização).
+  require('./boletim-sync').iniciarSincronizacaoBoletim();
 });

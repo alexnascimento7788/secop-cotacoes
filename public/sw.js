@@ -1,4 +1,4 @@
-const CACHE_NAME = 'secop-shell-v169';
+const CACHE_NAME = 'secop-shell-v170';
 
 const SHELL_FILES = [
   '/components/footer.html',
@@ -19,6 +19,11 @@ const SHELL_FILES = [
   '/detin-painel.html',
   '/detin-contratos.html',
   '/detin-analise.html',
+  '/boletim-painel.html',
+  '/boletim-sincronizacao.html',
+  '/boletim-parceiros.html',
+  '/boletim-consumo.html',
+  '/boletim-dados.html',
   '/concessionarios-cadastro.html',
   '/admin.html',
   '/css/style.css',
@@ -39,6 +44,11 @@ const SHELL_FILES = [
   '/js/detin-painel.js',
   '/js/detin-contratos.js',
   '/js/detin-analise.js',
+  '/js/boletim-painel.js',
+  '/js/boletim-sincronizacao.js',
+  '/js/boletim-parceiros.js',
+  '/js/boletim-consumo.js',
+  '/js/boletim-dados.js',
   '/js/concessionarios-cadastro.js',
   '/js/pwa.js',
   '/js/autocomplete.js',

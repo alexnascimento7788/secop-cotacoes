@@ -466,12 +466,24 @@ function setupDb() {
   // customização manual posterior.
   try { _db.prepare(`UPDATE modulos SET cor = '#37474F' WHERE slug = 'cpl-comunicacao' AND cor = '#6A1B9A'`).run(); } catch {}
 
+  // Módulo "API Boletim de Preços" (pedido do Alex, 2026-12): administração
+  // da API externa somente-leitura que expõe o Boletim de Preços pra um
+  // parceiro (ver boletim-sync.js, routes/boletim-api.js, routes/boletim-
+  // externa.js). Departamento DETIN (é TI/infra, mesmo critério usado pro
+  // módulo "Gestão de Contratos") — mesma cor dele (#1A3F6B), já que é a
+  // "família visual" do departamento, mesmo padrão de relatorios-gerais
+  // reaproveitando a cor do PAC.
+  try {
+    _db.prepare(`INSERT INTO modulos (slug, nome, cor, home, ordem) VALUES (?, ?, ?, ?, ?)`)
+      .run('boletim-api', 'API Boletim de Preços', '#1A3F6B', '/boletim-painel.html', 8);
+  } catch {}
+
   // (rename depop→secad já rodou mais acima, antes do seed de módulos)
 
   // departamento_id por módulo (idempotente: só preenche quem ainda está NULL)
   try {
     const depIds = Object.fromEntries(_db.prepare(`SELECT slug, id FROM departamentos`).all().map(d => [d.slug, d.id]));
-    [['secop', 'depad'], ['secad', 'depop'], ['pac', 'depla'], ['detin', 'detin'], ['concessionarios-cadastro', 'depop'], ['relatorios-gerais', 'depla'], ['cpl-comunicacao', 'cpl']].forEach(([modSlug, depSlug]) => {
+    [['secop', 'depad'], ['secad', 'depop'], ['pac', 'depla'], ['detin', 'detin'], ['concessionarios-cadastro', 'depop'], ['relatorios-gerais', 'depla'], ['cpl-comunicacao', 'cpl'], ['boletim-api', 'detin']].forEach(([modSlug, depSlug]) => {
       if (depIds[depSlug]) {
         _db.prepare(`UPDATE modulos SET departamento_id = ? WHERE slug = ? AND departamento_id IS NULL`).run(depIds[depSlug], modSlug);
       }
@@ -535,6 +547,15 @@ function setupDb() {
       // parcelamento já informado (a planilha de ACEITE em si continua
       // role-gated master/admin_sistema, ver routes/secad-relatorios.js).
       ['cpl-comunicacao', 'comunicacao-parcelamento', 'Comunicação de Parcelamento', 1, 'ver,incluir,alterar,excluir'],
+      // Módulo "API Boletim de Preços" — administração da API externa (ver
+      // routes/boletim-api.js). "incluir" em sincronizacao cobre disparar
+      // carga/reprocessamento manual e ajustar horários; em parceiros cobre
+      // criar chave nova.
+      ['boletim-api', 'boletim-painel',        'Painel',               1, 'ver'],
+      ['boletim-api', 'boletim-sincronizacao', 'Sincronização',        2, 'ver,incluir'],
+      ['boletim-api', 'boletim-parceiros',     'Parceiros e Chaves',   3, 'ver,incluir,alterar,excluir'],
+      ['boletim-api', 'boletim-consumo',       'Consumo',              4, 'ver'],
+      ['boletim-api', 'boletim-dados',         'Dados',                5, 'ver'],
     ];
     seedRotinas.forEach(([modSlug, slug, nome, ordem, flags]) => {
       if (!modIds[modSlug]) return;
@@ -2242,6 +2263,24 @@ function setupDb() {
         `).run(slug, nome, assunto, corpo_html, paraTextoDetin(corpo_html), JSON.stringify([...variaveis, ...VARS_GLOBAIS_DETIN]));
       } catch {}
     });
+
+    // Alerta de falha repetida na sincronização do Boletim de Preços (ver
+    // boletim-sync.js) — mesmo visual DETIN acima, reaproveitado.
+    const corpoBoletimFalha = `<p>A sincronização do Boletim de Preços do mercado <strong>{{mercado_cidade}}</strong> falhou <strong>{{tentativas}} vezes seguidas</strong>.</p>
+       <p>Último erro: {{ultimo_erro}}</p>
+       <p>Isso não impede a sincronização dos demais mercados, mas os dados deste mercado podem estar desatualizados para o parceiro que consome a API.</p>
+       ${botaoDetin('Ver Sincronização')}`;
+    try {
+      _db.prepare(`
+        INSERT INTO email_templates (slug, nome, assunto, corpo_html, corpo_texto, variaveis_disponiveis)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(
+        'boletim.sync.falha', 'Boletim de Preços: falha repetida na sincronização',
+        '⚠️ Boletim de Preços: falha repetida — {{mercado_cidade}}',
+        envolverDetin(corpoBoletimFalha), paraTextoDetin(envolverDetin(corpoBoletimFalha)),
+        JSON.stringify(['mercado_cidade', 'tentativas', 'ultimo_erro', ...VARS_GLOBAIS_DETIN])
+      );
+    } catch {}
   }
 
   // ── SECOP: edição sem dono + trava de concorrência + rastro do último editor
@@ -2764,8 +2803,146 @@ const anexosDb = new Proxy({}, {
   }
 });
 
+// ── Boletim de Preços (arquivo separado: data/boletim.db) ────────────────────
+// Espelho local, somente leitura pros consumidores, do Boletim de Preços
+// coletado no SQL Server via CeasaConecta-Gateway (ver boletim-sync.js). Fica
+// num arquivo à parte de propósito, mesma razão de depop.db/anexos.db: não
+// inchar o secop.db com um volume que cresce todo dia (1 ano de histórico ×
+// 7 mercados × ~200 produtos). A API externa (routes/boletim-externa.js) e o
+// módulo de administração (routes/boletim-api.js) só leem/escrevem aqui,
+// nunca no SQL Server diretamente.
+const boletimFilePath = path.join(dataDir, 'boletim.db');
+let _boletim;
+
+function setupBoletim() {
+  _boletim = new DatabaseSync(boletimFilePath);
+  _boletim.exec('PRAGMA journal_mode = WAL');
+
+  // Lista fechada de mercados válidos — mesma convenção de routes/secad.js no
+  // Gateway (CASE fixo de unidade→cidade): "cidade" aqui é o nome curto que o
+  // parceiro usa pra pedir o boletim (ex. "Contagem"), não o nome longo que a
+  // procedure devolve por linha (esse vai em boletim_preco.mercado_nome_api,
+  // só por referência interna).
+  _boletim.exec(`
+    CREATE TABLE IF NOT EXISTS boletim_mercados (
+      codigo INTEGER PRIMARY KEY,
+      cidade TEXT NOT NULL,
+      ordem  INTEGER NOT NULL DEFAULT 0,
+      ativo  INTEGER NOT NULL DEFAULT 1
+    );
+  `);
+  [
+    [214, 'Contagem', 1], [217, 'Juiz de Fora', 2], [218, 'Uberlândia', 3],
+    [237, 'Caratinga', 4], [260, 'Governador Valadares', 5], [353, 'Barbacena', 6],
+    [215, 'Uberaba', 7],
+  ].forEach(([codigo, cidade, ordem]) => {
+    try { _boletim.prepare(`INSERT INTO boletim_mercados (codigo, cidade, ordem) VALUES (?, ?, ?)`).run(codigo, cidade, ordem); } catch {}
+  });
+
+  // Chave natural (mercado_codigo, data_boletim, produto) — reprocessamento
+  // (D0..D-3, 4x/dia) faz DELETE+INSERT por mercado+data (ver boletim-sync.js),
+  // nunca upsert linha a linha, pela mesma razão de secad-gateway-sync.js:
+  // reflete fielmente o que a procedure diz AGORA, sem lixo acumulado de
+  // produto que saiu do boletim.
+  _boletim.exec(`
+    CREATE TABLE IF NOT EXISTS boletim_preco (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      mercado_codigo  INTEGER NOT NULL,
+      data_boletim    TEXT    NOT NULL,
+      produto         TEXT    NOT NULL,
+      embalagem       TEXT,
+      preco_min       REAL,
+      preco_comum     REAL,
+      preco_max       REAL,
+      mercado_nome_api TEXT,
+      atualizado_em   DATETIME DEFAULT (datetime('now')),
+      UNIQUE (mercado_codigo, data_boletim, produto)
+    );
+    CREATE INDEX IF NOT EXISTS idx_boletim_preco_busca ON boletim_preco(mercado_codigo, data_boletim);
+  `);
+
+  // Histórico de cada execução do job — alimenta a tela "Sincronização" do
+  // módulo admin (mercado, período, linhas lidas/gravadas, erro, duração).
+  _boletim.exec(`
+    CREATE TABLE IF NOT EXISTS boletim_sync_log (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      mercado_codigo  INTEGER NOT NULL,
+      data_boletim    TEXT    NOT NULL,
+      tipo            TEXT    NOT NULL,
+      status          TEXT    NOT NULL,
+      linhas_lidas    INTEGER NOT NULL DEFAULT 0,
+      linhas_gravadas INTEGER NOT NULL DEFAULT 0,
+      erro            TEXT,
+      duracao_ms      INTEGER,
+      criado_em       DATETIME DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_boletim_sync_log_busca ON boletim_sync_log(mercado_codigo, data_boletim);
+  `);
+
+  // Progresso da carga inicial (1 ano, dia a dia, por mercado) — retomável:
+  // se cair no meio, o job continua de ultima_data_processada em diante, em
+  // vez de recomeçar do zero.
+  _boletim.exec(`
+    CREATE TABLE IF NOT EXISTS boletim_carga_progresso (
+      mercado_codigo         INTEGER PRIMARY KEY,
+      data_inicio            TEXT    NOT NULL,
+      data_fim                TEXT    NOT NULL,
+      ultima_data_processada TEXT,
+      concluido              INTEGER NOT NULL DEFAULT 0,
+      iniciado_em            DATETIME DEFAULT (datetime('now')),
+      atualizado_em          DATETIME
+    );
+  `);
+
+  // Parceiros externos. A chave completa nunca é gravada — só o hash
+  // (sha256) pra conferir no momento da requisição, mesmo espírito de nunca
+  // guardar senha em claro. chave_prefixo é só os 8 primeiros caracteres,
+  // pra identificar visualmente qual chave é qual numa lista sem poder
+  // reconstruir o valor completo.
+  _boletim.exec(`
+    CREATE TABLE IF NOT EXISTS boletim_parceiros (
+      id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome                    TEXT    NOT NULL,
+      chave_hash              TEXT    NOT NULL UNIQUE,
+      chave_prefixo           TEXT    NOT NULL,
+      ip_permitido            TEXT,
+      limite_requisicoes_min  INTEGER NOT NULL DEFAULT 60,
+      ativo                   INTEGER NOT NULL DEFAULT 1,
+      ultimo_uso              DATETIME,
+      criado_em               DATETIME DEFAULT (datetime('now')),
+      criado_por              INTEGER
+    );
+  `);
+
+  // Log de consumo — leve de propósito (sem corpo de request/response),
+  // retenção configurável via config.boletim_consumo_log_dias (purgado pelo
+  // mesmo job de sincronização, ver boletim-sync.js).
+  _boletim.exec(`
+    CREATE TABLE IF NOT EXISTS boletim_consumo_log (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      parceiro_id    INTEGER,
+      endpoint       TEXT,
+      mercado_codigo INTEGER,
+      status_http    INTEGER,
+      erro           TEXT,
+      criado_em      DATETIME DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_boletim_consumo_log_parceiro ON boletim_consumo_log(parceiro_id, criado_em);
+  `);
+}
+
+setupBoletim();
+
+const boletimDb = new Proxy({}, {
+  get(_, prop) {
+    const val = _boletim[prop];
+    return typeof val === 'function' ? val.bind(_boletim) : val;
+  }
+});
+
 module.exports = {
   db, setupDb, gerarNumeroProcesso,
   depopDb, setupDepop, depopFilePath,
-  anexosDb, setupAnexos, anexosFilePath
+  anexosDb, setupAnexos, anexosFilePath,
+  boletimDb, setupBoletim, boletimFilePath,
 };
