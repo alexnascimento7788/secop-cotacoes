@@ -18,6 +18,43 @@ const JANELA_RATE_LIMIT_MS = 60 * 1000;
 // de qualquer outro contador simples deste projeto (sem dependência nova).
 const _janelas = new Map(); // parceiro_id -> timestamps (ms) das últimas chamadas
 
+// Limite genérico por IP, antes mesmo da chave ser validada — sem isso,
+// uma chave ausente/errada não passa por nenhum throttling (o limite acima
+// só conta depois que `autenticarParceiro` já achou um parceiro de verdade),
+// então uma enxurrada de tentativas inválidas bateria no banco sem freio
+// nenhum. Usa o IP real da conexão TCP (`req.socket.remoteAddress`), não o
+// cabeçalho X-Forwarded-For — esse é forjável pelo próprio cliente e é o
+// que o `ip_permitido` do parceiro já usa (decisão separada, mantida como
+// está). Limite bem mais folgado que o de qualquer parceiro individual,
+// propositalmente: isto é rede de proteção contra inundação, não controle
+// de uso por parceiro.
+const JANELA_RATE_LIMIT_IP_MS = 60 * 1000;
+const LIMITE_REQ_MIN_POR_IP = 300;
+const _janelasPorIp = new Map(); // ip -> timestamps (ms) das últimas chamadas
+
+// Limpeza periódica pra não deixar a Map crescer sem limite com IPs que já
+// pararam de aparecer (ela só é podada, por IP, quando aquele IP volta).
+setInterval(() => {
+  const agora = Date.now();
+  for (const [ip, janela] of _janelasPorIp) {
+    const restante = janela.filter(t => agora - t < JANELA_RATE_LIMIT_IP_MS);
+    if (restante.length) _janelasPorIp.set(ip, restante);
+    else _janelasPorIp.delete(ip);
+  }
+}, 10 * 60 * 1000);
+
+function limitarPorIp(req, res, next) {
+  const ip = req.socket?.remoteAddress || 'desconhecido';
+  const agora = Date.now();
+  const janela = (_janelasPorIp.get(ip) || []).filter(t => agora - t < JANELA_RATE_LIMIT_IP_MS);
+  if (janela.length >= LIMITE_REQ_MIN_POR_IP) {
+    return res.status(429).json({ erro: 'Limite de requisições excedido. Tente novamente em instantes.' });
+  }
+  janela.push(agora);
+  _janelasPorIp.set(ip, janela);
+  next();
+}
+
 function hashChave(chave) {
   return crypto.createHash('sha256').update(String(chave)).digest('hex');
 }
@@ -81,7 +118,7 @@ function autenticarParceiro(req, res, next) {
   next();
 }
 
-router.use('/api-externa/v1', autenticarParceiro);
+router.use('/api-externa/v1', limitarPorIp, autenticarParceiro);
 
 router.get('/api-externa/v1/mercados', (req, res) => {
   const mercados = boletimDb.prepare(`SELECT codigo, cidade FROM boletim_mercados WHERE ativo = 1 ORDER BY ordem`).all();
