@@ -34,6 +34,14 @@ async function carregarSincronizacao() {
   document.getElementById('bo-horarios').value = d.horarios;
   document.getElementById('bo-consumo-dias').value = d.consumo_log_dias;
 
+  const ROTULO_EXEC = { ok: 'Rodou', falhou: 'Falhou', perdida: 'Não rodou', pendente: 'Ainda não chegou' };
+  const ICONE_EXEC = { ok: '✅', falhou: '⚠️', perdida: '🚨', pendente: '🕐' };
+  document.getElementById('bo-execucoes-hoje').innerHTML = d.execucoes_hoje.map(e => `
+    <span class="bo-exec-pill bo-exec-${e.status}" title="${ROTULO_EXEC[e.status]}${e.executado_em ? ' às ' + e.executado_em : ''}">
+      ${ICONE_EXEC[e.status]} <span class="bo-exec-hora">${e.horario}</span> ${ROTULO_EXEC[e.status]}
+    </span>
+  `).join('');
+
   const btnCarga = document.getElementById('bo-btn-carga-inicial');
   btnCarga.disabled = d.carga_inicial_em_andamento;
   document.getElementById('bo-carga-aviso').textContent = d.carga_inicial_em_andamento ? 'Carga inicial em andamento…' : '';

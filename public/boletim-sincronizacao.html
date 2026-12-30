@@ -13,6 +13,16 @@
   <style>
     .bo-progresso-barra { width: 100%; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
     .bo-progresso-fill { height: 100%; background: #1A3F6B; border-radius: 4px; }
+
+    .bo-exec-pill { display: flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 20px; font-size: 12.5px; font-weight: 600; border: 1px solid transparent; }
+    .bo-exec-pill .bo-exec-hora { font-family: monospace; }
+    .bo-exec-ok        { background: #E8F5E9; color: #2E7D32; }
+    .bo-exec-falhou    { background: #FFEBEE; color: #C62828; }
+    .bo-exec-perdida   { background: #FFEBEE; color: #C62828; border-color: #C62828; }
+    .bo-exec-pendente  { background: var(--surface-2); color: var(--text-muted); }
+    [data-theme="dark"] .bo-exec-ok      { background: #0a1f0a; }
+    [data-theme="dark"] .bo-exec-falhou  { background: #2a0a0a; }
+    [data-theme="dark"] .bo-exec-perdida { background: #2a0a0a; }
   </style>
 </head>
 <body data-modulo="boletim-api" data-rotina="boletim-sincronizacao">
@@ -101,6 +111,7 @@
         <div class="form-group"><label>Retenção do log de consumo (dias)</label><input type="number" id="bo-consumo-dias" min="1" style="width:100px;"></div>
         <button class="btn btn-secondary" onclick="salvarParametros()">Salvar</button>
       </div>
+      <div style="padding:0 20px 16px;display:flex;gap:10px;flex-wrap:wrap;" id="bo-execucoes-hoje"></div>
     </div>
 
     <div class="card">

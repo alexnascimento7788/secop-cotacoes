@@ -29,6 +29,7 @@ async function carregarPainel() {
   try { d = await (await fetch('/api/boletim/painel')).json(); } catch { toast('Erro ao carregar o painel.', 'erro'); return; }
 
   const abertas = d.falhas_recentes.filter(f => !f.resolvido).length;
+  const perdidas = d.execucoes_hoje.filter(e => e.status === 'perdida').length;
 
   document.getElementById('bo-cards').innerHTML = `
     <div class="metric-card metric-cotacao">
@@ -50,6 +51,11 @@ async function carregarPainel() {
       <div class="metric-card-top"><span class="metric-icon">${abertas ? '⚠️' : '✅'}</span><span class="metric-label">Mercados com falha</span></div>
       <div class="metric-value ${abertas ? 'metric-val-parado' : 'metric-val-concluido'}">${abertas}</div>
       <div class="metric-hint">${d.carga_inicial_em_andamento ? 'carga inicial em andamento' : 'de ' + d.mercados.length + ' monitorados'}</div>
+    </div>
+    <div class="metric-card ${perdidas ? 'metric-parado' : 'metric-concluido'}">
+      <div class="metric-card-top"><span class="metric-icon">${perdidas ? '🚨' : '🕐'}</span><span class="metric-label">Cargas automáticas hoje</span></div>
+      <div class="metric-value ${perdidas ? 'metric-val-parado' : 'metric-val-concluido'}">${perdidas ? perdidas + ' perdida' + (perdidas > 1 ? 's' : '') : 'em dia'}</div>
+      <div class="metric-hint">${d.execucoes_hoje.length} horário(s) agendado(s)</div>
     </div>
   `;
 

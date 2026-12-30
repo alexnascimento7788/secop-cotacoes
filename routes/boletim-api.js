@@ -9,7 +9,7 @@ const { db, boletimDb } = require('../database');
 const { requireAuth, requireModulo, requireRotina, registrarLog } = require('../middleware');
 const {
   dispararCargaInicial, cargaEmAndamento, progressoCarga, mercadosAtivos,
-  sincronizarMercadoData, hojeIso, somarDiasIso,
+  sincronizarMercadoData, hojeIso, somarDiasIso, execucoesAutomaticasHoje,
 } = require('../boletim-sync');
 
 const MOD = () => requireModulo('boletim-api');
@@ -55,6 +55,7 @@ router.get('/api/boletim/painel', requireAuth, MOD(), requireRotina('boletim-pai
     requisicoes_hoje: requisicoesHoje,
     parceiros_ativos: parceirosAtivos,
     carga_inicial_em_andamento: cargaEmAndamento(),
+    execucoes_hoje: execucoesAutomaticasHoje(),
   });
 });
 
@@ -72,6 +73,7 @@ router.get('/api/boletim/sincronizacao', requireAuth, MOD(), requireRotina('bole
     horarios: db.prepare(`SELECT valor FROM config WHERE chave = 'boletim_sync_horarios'`).get()?.valor || '07:00,10:00,13:00,16:00',
     consumo_log_dias: db.prepare(`SELECT valor FROM config WHERE chave = 'boletim_consumo_log_dias'`).get()?.valor || '90',
     carga_inicial_em_andamento: cargaEmAndamento(),
+    execucoes_hoje: execucoesAutomaticasHoje(),
   });
 });
 
