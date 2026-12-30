@@ -16,6 +16,25 @@ function fmtDataHora(iso) {
   return d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+function fmtData(iso) {
+  if (!iso) return null;
+  const [a, m, d] = iso.split('-');
+  return `${d}/${m}/${a}`;
+}
+
+function validadeTexto(p) {
+  if (!p.valido_de && !p.valido_ate) return '<span class="text-muted">sem limite</span>';
+  const hoje = new Date().toISOString().slice(0, 10);
+  const expirada = p.valido_ate && hoje > p.valido_ate;
+  const aindaNao = p.valido_de && hoje < p.valido_de;
+  const texto = p.valido_de && p.valido_ate ? `${fmtData(p.valido_de)} – ${fmtData(p.valido_ate)}`
+    : p.valido_ate ? `até ${fmtData(p.valido_ate)}`
+    : `a partir de ${fmtData(p.valido_de)}`;
+  if (expirada) return `<span class="text-red">${texto} (expirada)</span>`;
+  if (aindaNao) return `<span class="text-muted">${texto} (ainda não iniciada)</span>`;
+  return texto;
+}
+
 async function carregarParceiros() {
   let lista;
   try { lista = await (await fetch('/api/boletim/parceiros')).json(); } catch { toast('Erro ao carregar.', 'erro'); return; }
@@ -26,6 +45,7 @@ async function carregarParceiros() {
         <td><code>${p.chave_prefixo}…</code></td>
         <td>${p.ip_permitido || '<span class="text-muted">sem restrição</span>'}</td>
         <td>${p.limite_requisicoes_min}</td>
+        <td>${validadeTexto(p)}</td>
         <td><span class="badge ${p.ativo ? 'badge-concluido' : 'badge-cancelado'}">${p.ativo ? 'Ativo' : 'Revogado'}</span></td>
         <td>${fmtDataHora(p.ultimo_uso)}</td>
         <td>${fmtDataHora(p.criado_em)}</td>
@@ -35,7 +55,7 @@ async function carregarParceiros() {
           <button class="btn btn-icon" title="Excluir" onclick="excluirParceiro(${p.id}, '${p.nome.replace(/'/g, "\\'")}')">🗑️</button>
         </td>
       </tr>`).join('')
-    : `<tr><td colspan="8" class="text-muted">Nenhum parceiro cadastrado ainda.</td></tr>`;
+    : `<tr><td colspan="9" class="text-muted">Nenhum parceiro cadastrado ainda.</td></tr>`;
 }
 
 let _parceiros = [];
@@ -51,12 +71,16 @@ async function abrirModalParceiro(id) {
       document.getElementById('bo-parceiro-nome').value = p.nome;
       document.getElementById('bo-parceiro-ip').value = p.ip_permitido || '';
       document.getElementById('bo-parceiro-limite').value = p.limite_requisicoes_min;
+      document.getElementById('bo-parceiro-valido-de').value = p.valido_de || '';
+      document.getElementById('bo-parceiro-valido-ate').value = p.valido_ate || '';
       document.getElementById('bo-parceiro-ativo').checked = !!p.ativo;
     }
   } else {
     document.getElementById('bo-parceiro-nome').value = '';
     document.getElementById('bo-parceiro-ip').value = '';
     document.getElementById('bo-parceiro-limite').value = 60;
+    document.getElementById('bo-parceiro-valido-de').value = '';
+    document.getElementById('bo-parceiro-valido-ate').value = '';
   }
   document.getElementById('modal-parceiro').classList.add('open');
 }
@@ -67,9 +91,12 @@ async function salvarParceiro() {
   const nome = document.getElementById('bo-parceiro-nome').value.trim();
   const ip_permitido = document.getElementById('bo-parceiro-ip').value.trim();
   const limite_requisicoes_min = document.getElementById('bo-parceiro-limite').value;
+  const valido_de = document.getElementById('bo-parceiro-valido-de').value;
+  const valido_ate = document.getElementById('bo-parceiro-valido-ate').value;
   if (!nome) return toast('Informe o nome do parceiro.', 'erro');
+  if (valido_de && valido_ate && valido_de > valido_ate) return toast('"Válido a partir de" não pode ser depois de "Válido até".', 'erro');
 
-  const body = { nome, ip_permitido, limite_requisicoes_min };
+  const body = { nome, ip_permitido, limite_requisicoes_min, valido_de, valido_ate };
   if (id) body.ativo = document.getElementById('bo-parceiro-ativo').checked;
 
   const r = await fetch(id ? `/api/boletim/parceiros/${id}` : '/api/boletim/parceiros', {

@@ -48,6 +48,16 @@ function autenticarParceiro(req, res, next) {
     return res.status(401).json({ erro: 'Chave de API inválida.' });
   }
 
+  const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  if (parceiro.valido_de && hoje < parceiro.valido_de) {
+    registrarConsumo({ parceiro_id: parceiro.id, endpoint: req.path, status_http: 401, erro: 'chave ainda não válida' });
+    return res.status(401).json({ erro: 'Chave de API ainda não está válida.' });
+  }
+  if (parceiro.valido_ate && hoje > parceiro.valido_ate) {
+    registrarConsumo({ parceiro_id: parceiro.id, endpoint: req.path, status_http: 401, erro: 'chave expirada' });
+    return res.status(401).json({ erro: 'Chave de API expirada.' });
+  }
+
   if (parceiro.ip_permitido && parceiro.ip_permitido.trim()) {
     const ipPermitidos = parceiro.ip_permitido.split(',').map(s => s.trim()).filter(Boolean);
     const ipReq = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
