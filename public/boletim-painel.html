@@ -15,6 +15,16 @@
     .bo-status-ok { background: #2E7D32; }
     .bo-status-atraso { background: #F9A825; }
     .bo-status-nunca { background: #C62828; }
+
+    .bo-falha-card { border-radius: 10px; padding: 14px 16px; border: 1px solid var(--cinza-b); border-left-width: 4px; display: flex; flex-direction: column; gap: 6px; }
+    .bo-falha-card.aberta { background: #FFEBEE; border-left-color: #C62828; }
+    .bo-falha-card.resolvida { background: #E8F5E9; border-left-color: #2E7D32; }
+    [data-theme="dark"] .bo-falha-card.aberta { background: #2a0a0a; }
+    [data-theme="dark"] .bo-falha-card.resolvida { background: #0a1f0a; }
+    .bo-falha-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .bo-falha-cidade { font-weight: 600; font-size: 14px; }
+    .bo-falha-erro { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bo-falha-periodo { font-size: 11px; color: var(--text-subtle); }
   </style>
 </head>
 <body data-modulo="boletim-api" data-rotina="boletim-painel">
@@ -88,12 +98,7 @@
 
     <div class="card" style="margin-top:16px;">
       <div class="card-header"><span class="card-title">Falhas recentes</span></div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Cidade</th><th>Data do boletim</th><th>Tipo</th><th>Erro</th><th>Quando</th></tr></thead>
-          <tbody id="bo-falhas-tbody"></tbody>
-        </table>
-      </div>
+      <div id="bo-falhas-grid" style="padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;"></div>
     </div>
 
     <div id="app-footer"></div>

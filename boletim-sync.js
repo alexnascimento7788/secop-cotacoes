@@ -221,6 +221,13 @@ async function dispararCargaInicial() {
 
 function cargaEmAndamento() { return _cargaRodando; }
 
+function diaLocalIso(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d);
+}
+function horaLocalHHMM(d = new Date()) {
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+}
+
 // ── Motor em background (mesmo padrão de mailer.js/secad-gateway-sync.js) ────
 let _motorIniciado = false;
 function iniciarSincronizacaoBoletim() {
@@ -228,22 +235,57 @@ function iniciarSincronizacaoBoletim() {
   _motorIniciado = true;
 
   setInterval(() => {
-    const horarios = String(configVal('boletim_sync_horarios', '07:00,10:00,13:00,16:00')).split(',').map(h => h.trim());
-    const agora = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-    const hoje = hojeIso();
-    const slotAtual = `${hoje} ${agora}`;
-    // Compara "HH:MM" exato contra a lista configurada — tick de 5min cobre
-    // folgadamente qualquer horário "cheio" tipo "07:00"; dedup por slot
-    // evita disparar de novo se o tick rodar mais de 1x dentro da mesma janela.
-    if (!horarios.includes(agora)) return;
-    if (configVal('boletim_sync_ultimo_slot') === slotAtual) return;
-    setConfig('boletim_sync_ultimo_slot', slotAtual);
-    executarRecorrente().catch(e => console.error('[boletim-sync] erro na sincronização recorrente:', e.message));
+    const horarios = String(configVal('boletim_sync_horarios', '07:00,10:00,13:00,16:00')).split(',').map(h => h.trim()).filter(Boolean);
+    const agora = horaLocalHHMM();
+    const hoje = diaLocalIso();
+    const chaveHoje = `boletim_sync_executados_${hoje}`;
+    const jaExecutados = new Set(String(configVal(chaveHoje, '')).split(',').filter(Boolean));
+
+    // Compara "já passou desse horário hoje" em vez de exigir o minuto exato:
+    // o setInterval conta a partir do boot do servidor, não do relógio, então
+    // um tick de 5min quase nunca cai exatamente em "07:00" — exigir match
+    // exato fazia o agendamento nunca disparar de verdade. Dedup por
+    // (dia, horário) evita rodar de novo o mesmo horário no mesmo dia.
+    for (const h of horarios) {
+      if (jaExecutados.has(h) || agora < h) continue;
+      jaExecutados.add(h);
+      setConfig(chaveHoje, [...jaExecutados].join(','));
+      executarRecorrente().catch(e => console.error(`[boletim-sync] erro na sincronização recorrente (${h}):`, e.message));
+    }
   }, INTERVALO_TICK_MS);
+}
+
+// ── Visão das execuções automáticas de hoje, pra tela de administração ───────
+// pendente = horário ainda não chegou; perdida = já passou e não tem log
+// nenhum perto dele (servidor caiu, ou o motor nem chegou a rodar);
+// falhou = rodou mas todas as tentativas no período deram erro; ok = rodou.
+function execucoesAutomaticasHoje() {
+  const horarios = String(configVal('boletim_sync_horarios', '07:00,10:00,13:00,16:00')).split(',').map(h => h.trim()).filter(Boolean);
+  const agora = horaLocalHHMM();
+  const hoje = diaLocalIso();
+
+  const rows = boletimDb.prepare(`
+    SELECT criado_em, status FROM boletim_sync_log WHERE tipo = 'recorrente' AND criado_em >= datetime('now', '-26 hours')
+  `).all().map(r => {
+    const d = new Date(r.criado_em.replace(' ', 'T') + 'Z');
+    return { dia: diaLocalIso(d), hora: horaLocalHHMM(d), status: r.status };
+  }).filter(r => r.dia === hoje);
+
+  return horarios.map(h => {
+    if (agora < h) return { horario: h, status: 'pendente' };
+    // janela de até 3h depois do horário previsto — tempo de sobra pra rodar
+    // todos os mercados x 4 dias (hoje + D-1..D-3) mesmo num dia lento.
+    const fimJanela = String(Math.min(23, parseInt(h.slice(0, 2), 10) + 3)).padStart(2, '0') + h.slice(2);
+    const janela = rows.filter(r => r.hora >= h && r.hora <= fimJanela);
+    if (!janela.length) return { horario: h, status: 'perdida' };
+    const erros = janela.filter(r => r.status === 'erro').length;
+    return { horario: h, status: erros === janela.length ? 'falhou' : 'ok', executado_em: janela[0].hora };
+  });
 }
 
 module.exports = {
   iniciarSincronizacaoBoletim, sincronizarMercadoData, executarRecorrente,
   dispararCargaInicial, cargaEmAndamento, progressoCarga, mercadosAtivos,
   hojeIso, somarDiasIso, isoParaYYYYMMDD, yyyymmddParaIso,
+  execucoesAutomaticasHoje,
 };
