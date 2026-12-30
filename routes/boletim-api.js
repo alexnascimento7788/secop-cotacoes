@@ -123,14 +123,23 @@ router.post('/api/boletim/sincronizacao/reprocessar', requireAuth, MOD(), requir
 // ── Parceiros e chaves ─────────────────────────────────────────────────────
 router.get('/api/boletim/parceiros', requireAuth, MOD(), requireRotina('boletim-parceiros', 'ver'), (req, res) => {
   res.json(boletimDb.prepare(`
-    SELECT id, nome, chave_prefixo, ip_permitido, limite_requisicoes_min, ativo, ultimo_uso, criado_em
+    SELECT id, nome, chave_prefixo, ip_permitido, limite_requisicoes_min, ativo, valido_de, valido_ate, ultimo_uso, criado_em
     FROM boletim_parceiros ORDER BY criado_em DESC
   `).all());
 });
 
+function validarJanelaValidade(valido_de, valido_ate) {
+  const dataOk = v => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!dataOk(valido_de) || !dataOk(valido_ate)) return 'Datas de validade inválidas. Use o formato AAAA-MM-DD.';
+  if (valido_de && valido_ate && valido_de > valido_ate) return '"Válido de" não pode ser depois de "Válido até".';
+  return null;
+}
+
 router.post('/api/boletim/parceiros', requireAuth, MOD(), requireRotina('boletim-parceiros', 'incluir'), (req, res) => {
-  const { nome, ip_permitido, limite_requisicoes_min } = req.body || {};
+  const { nome, ip_permitido, limite_requisicoes_min, valido_de, valido_ate } = req.body || {};
   if (!nome || !String(nome).trim()) return res.status(400).json({ error: 'Nome é obrigatório.' });
+  const erroValidade = validarJanelaValidade(valido_de, valido_ate);
+  if (erroValidade) return res.status(400).json({ error: erroValidade });
 
   // Chave mostrada por completo só nesta resposta — nunca mais, em lugar
   // nenhum (nem no próprio admin). Gravamos só o hash, mesmo espírito de
@@ -138,9 +147,9 @@ router.post('/api/boletim/parceiros', requireAuth, MOD(), requireRotina('boletim
   const chave = crypto.randomBytes(32).toString('hex');
   const chaveHash = crypto.createHash('sha256').update(chave).digest('hex');
   const info = boletimDb.prepare(`
-    INSERT INTO boletim_parceiros (nome, chave_hash, chave_prefixo, ip_permitido, limite_requisicoes_min, criado_por)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(String(nome).trim(), chaveHash, chave.slice(0, 8), ip_permitido || null, parseInt(limite_requisicoes_min, 10) || 60, req.user.user_id);
+    INSERT INTO boletim_parceiros (nome, chave_hash, chave_prefixo, ip_permitido, limite_requisicoes_min, valido_de, valido_ate, criado_por)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(String(nome).trim(), chaveHash, chave.slice(0, 8), ip_permitido || null, parseInt(limite_requisicoes_min, 10) || 60, valido_de || null, valido_ate || null, req.user.user_id);
 
   registrarLog(req, 'BOLETIM', 'PARCEIRO_CRIADO', `Criou o parceiro "${nome}" (#${info.lastInsertRowid})`);
   res.json({ ok: true, id: info.lastInsertRowid, chave });
@@ -149,14 +158,18 @@ router.post('/api/boletim/parceiros', requireAuth, MOD(), requireRotina('boletim
 router.put('/api/boletim/parceiros/:id', requireAuth, MOD(), requireRotina('boletim-parceiros', 'alterar'), (req, res) => {
   const parceiro = boletimDb.prepare(`SELECT * FROM boletim_parceiros WHERE id = ?`).get(req.params.id);
   if (!parceiro) return res.status(404).json({ error: 'Parceiro não encontrado.' });
-  const { nome, ip_permitido, limite_requisicoes_min, ativo } = req.body || {};
+  const { nome, ip_permitido, limite_requisicoes_min, ativo, valido_de, valido_ate } = req.body || {};
+  const erroValidade = validarJanelaValidade(valido_de, valido_ate);
+  if (erroValidade) return res.status(400).json({ error: erroValidade });
   boletimDb.prepare(`
-    UPDATE boletim_parceiros SET nome = ?, ip_permitido = ?, limite_requisicoes_min = ?, ativo = ? WHERE id = ?
+    UPDATE boletim_parceiros SET nome = ?, ip_permitido = ?, limite_requisicoes_min = ?, ativo = ?, valido_de = ?, valido_ate = ? WHERE id = ?
   `).run(
     nome ? String(nome).trim() : parceiro.nome,
     ip_permitido !== undefined ? (ip_permitido || null) : parceiro.ip_permitido,
     limite_requisicoes_min !== undefined ? (parseInt(limite_requisicoes_min, 10) || parceiro.limite_requisicoes_min) : parceiro.limite_requisicoes_min,
     ativo !== undefined ? (ativo ? 1 : 0) : parceiro.ativo,
+    valido_de !== undefined ? (valido_de || null) : parceiro.valido_de,
+    valido_ate !== undefined ? (valido_ate || null) : parceiro.valido_ate,
     req.params.id
   );
   registrarLog(req, 'BOLETIM', 'PARCEIRO_ALTERADO', `Alterou o parceiro "${parceiro.nome}" (#${parceiro.id})`);

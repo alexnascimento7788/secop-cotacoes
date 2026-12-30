@@ -2913,6 +2913,10 @@ function setupBoletim() {
       criado_por              INTEGER
     );
   `);
+  // Janela de validade opcional (datas, sem hora) — em branco nos dois
+  // campos = sem limite, igual sempre foi antes desta coluna existir.
+  try { _boletim.exec(`ALTER TABLE boletim_parceiros ADD COLUMN valido_de  DATE`); } catch {}
+  try { _boletim.exec(`ALTER TABLE boletim_parceiros ADD COLUMN valido_ate DATE`); } catch {}
 
   // Log de consumo — leve de propósito (sem corpo de request/response),
   // retenção configurável via config.boletim_consumo_log_dias (purgado pelo

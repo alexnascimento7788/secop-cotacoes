@@ -73,7 +73,7 @@
     <div class="card">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Nome</th><th>Chave</th><th>IP permitido</th><th>Limite/min</th><th>Status</th><th>Último uso</th><th>Criado em</th><th></th></tr></thead>
+          <thead><tr><th>Nome</th><th>Chave</th><th>IP permitido</th><th>Limite/min</th><th>Validade</th><th>Status</th><th>Último uso</th><th>Criado em</th><th></th></tr></thead>
           <tbody id="bo-parceiros-tbody"></tbody>
         </table>
       </div>
@@ -91,6 +91,10 @@
     <div class="form-group"><label>Nome</label><input type="text" id="bo-parceiro-nome" placeholder="Nome do parceiro"></div>
     <div class="form-group"><label>IP permitido (opcional, separados por vírgula)</label><input type="text" id="bo-parceiro-ip" placeholder="deixe em branco = sem restrição"></div>
     <div class="form-group"><label>Limite de requisições por minuto</label><input type="number" id="bo-parceiro-limite" value="60" min="1"></div>
+    <div style="display:flex;gap:10px;">
+      <div class="form-group" style="flex:1;"><label>Válido a partir de (opcional)</label><input type="date" id="bo-parceiro-valido-de"></div>
+      <div class="form-group" style="flex:1;"><label>Válido até (opcional)</label><input type="date" id="bo-parceiro-valido-ate"></div>
+    </div>
     <div class="form-group" id="bo-parceiro-ativo-wrap" style="display:none;flex-direction:row;align-items:center;gap:8px;">
       <input type="checkbox" id="bo-parceiro-ativo" style="width:auto;"> <label style="margin:0;text-transform:none;">Ativo</label>
     </div>
