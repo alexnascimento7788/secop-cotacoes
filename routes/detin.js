@@ -283,6 +283,24 @@ router.post('/api/detin/contratos/:id/aditivos', detin, requireRotina('detin-con
   res.status(201).json({ id: info.lastInsertRowid });
 });
 
+router.put('/api/detin/aditivos/:id', detin, requireRotina('detin-contratos', 'alterar'), (req, res) => {
+  const aditivo = db.prepare(`SELECT a.*, c.numero_contrato, c.setor_id FROM detin_aditivos a JOIN detin_contratos c ON c.id = a.contrato_id WHERE a.id = ?`).get(req.params.id);
+  if (!aditivo) return res.status(404).json({ error: 'Aditivo não encontrado' });
+  const restrito = restritoPorSetor(req);
+  if (restrito.length && !restrito.includes(aditivo.setor_id)) return res.status(404).json({ error: 'Aditivo não encontrado' });
+  const { numero_aditivo, data, tipo, descricao, novo_valor_mensal, nova_data_vencimento } = req.body || {};
+  if (!tipo) return res.status(400).json({ error: 'Tipo do aditivo é obrigatório.' });
+  db.prepare(`
+    UPDATE detin_aditivos SET numero_aditivo = ?, data = ?, tipo = ?, descricao = ?, novo_valor_mensal = ?, nova_data_vencimento = ?
+    WHERE id = ?
+  `).run(numero_aditivo || null, data || null, tipo, descricao || null, novo_valor_mensal || null, nova_data_vencimento || null, req.params.id);
+  // Mesmo efeito colateral do cadastro (ver POST acima): aditivo de prazo/valor reflete no contrato.
+  if (nova_data_vencimento) db.prepare(`UPDATE detin_contratos SET data_vencimento = ?, atualizado_em = datetime('now') WHERE id = ?`).run(nova_data_vencimento, aditivo.contrato_id);
+  if (novo_valor_mensal) db.prepare(`UPDATE detin_contratos SET valor_mensal = ?, atualizado_em = datetime('now') WHERE id = ?`).run(novo_valor_mensal, aditivo.contrato_id);
+  registrarLog(req, 'DETIN', 'EDITOU_ADITIVO', `Editou o aditivo #${req.params.id} (${tipo}) no contrato "${aditivo.numero_contrato || '(sem número)'}"`);
+  res.json({ ok: true });
+});
+
 router.delete('/api/detin/aditivos/:id', detin, requireRotina('detin-contratos', 'excluir'), (req, res) => {
   const aditivo = db.prepare(`SELECT a.id, c.setor_id FROM detin_aditivos a JOIN detin_contratos c ON c.id = a.contrato_id WHERE a.id = ?`).get(req.params.id);
   if (!aditivo) return res.status(404).json({ error: 'Aditivo não encontrado' });

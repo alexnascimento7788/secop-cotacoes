@@ -317,7 +317,7 @@
 <!-- Sub-modal de aditivo -->
 <div class="modal-overlay" id="modal-aditivo">
   <div class="modal-box" style="max-width:420px;">
-    <h3>Registrar aditivo</h3>
+    <h3 id="ad-titulo">Registrar aditivo</h3>
     <div class="form-group" style="margin-bottom:12px;"><label>Número do aditivo</label><input type="text" id="ad-numero" /></div>
     <div class="form-group" style="margin-bottom:12px;"><label>Data</label><input type="date" id="ad-data" /></div>
     <div class="form-group" style="margin-bottom:12px;"><label>Tipo</label>
@@ -335,7 +335,7 @@
     <div id="ad-msg" style="font-size:12.5px;font-weight:600;min-height:16px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button type="button" class="btn btn-secondary" onclick="fecharModalAditivo()">Cancelar</button>
-      <button type="button" class="btn btn-primary" onclick="salvarAditivo()">Salvar</button>
+      <button type="button" class="btn btn-primary" id="ad-btn-salvar" onclick="salvarAditivo()">Salvar</button>
     </div>
   </div>
 </div>
