@@ -59,6 +59,8 @@ let _usuarios = [];
 let _modalidades = [];
 let _contratoEditandoId = null;
 let _linhaExpandidaId = null;
+let _aditivoEditandoId = null;
+let _aditivosListaAtual = [];
 const _aditivosCache = {};
 
 /* ── Chips de resumo (mesmo dado do Painel, sempre geral — não filtrado) ──── */
@@ -403,6 +405,7 @@ async function carregarAditivos(contratoId) {
     const res = await fetch(`/api/detin/contratos/${contratoId}/aditivos`);
     lista = res.ok ? await res.json() : [];
   } catch {}
+  _aditivosListaAtual = lista;
   document.getElementById('mc-aditivos-lista').innerHTML = lista.length
     ? lista.map(a => {
       const cor = COR_ADITIVO[a.tipo] || '#9ca3af';
@@ -410,6 +413,7 @@ async function carregarAditivos(contratoId) {
         <span class="dt-aditivo-tipo-dot" style="background:${cor};"></span>
         <strong>${a.numero_aditivo || '—'}</strong> · ${fmtBr(a.data)} · <span style="color:${cor};font-weight:700;">${LABEL_ADITIVO[a.tipo] || a.tipo}</span>
         <span class="text-muted" style="flex:1;">${a.descricao || ''}</span>
+        <button class="btn btn-secondary btn-xs" onclick="editarAditivo(${a.id})">Editar</button>
         <button class="btn btn-danger btn-xs" onclick="excluirAditivo(${a.id},${contratoId})">Excluir</button>
       </div>`;
     }).join('')
@@ -418,12 +422,31 @@ async function carregarAditivos(contratoId) {
 
 function abrirModalAditivo() {
   if (!_contratoEditandoId) return;
+  _aditivoEditandoId = null;
+  document.getElementById('ad-titulo').textContent = 'Registrar aditivo';
+  document.getElementById('ad-btn-salvar').textContent = 'Salvar';
   ['ad-numero', 'ad-data', 'ad-descricao', 'ad-novo-valor', 'ad-nova-data-venc'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('ad-tipo').value = 'prazo';
   document.getElementById('ad-msg').textContent = '';
   document.getElementById('modal-aditivo').classList.add('open');
 }
+function editarAditivo(id) {
+  const a = _aditivosListaAtual.find(x => x.id === id);
+  if (!a) return;
+  _aditivoEditandoId = id;
+  document.getElementById('ad-titulo').textContent = 'Editar aditivo';
+  document.getElementById('ad-btn-salvar').textContent = 'Salvar alterações';
+  document.getElementById('ad-numero').value = a.numero_aditivo || '';
+  document.getElementById('ad-data').value = a.data || '';
+  document.getElementById('ad-tipo').value = a.tipo || 'prazo';
+  document.getElementById('ad-descricao').value = a.descricao || '';
+  document.getElementById('ad-novo-valor').value = a.novo_valor_mensal != null ? fmtMoedaInput(a.novo_valor_mensal) : '';
+  document.getElementById('ad-nova-data-venc').value = a.nova_data_vencimento || '';
+  document.getElementById('ad-msg').textContent = '';
+  document.getElementById('modal-aditivo').classList.add('open');
+}
 function fecharModalAditivo() {
+  _aditivoEditandoId = null;
   document.getElementById('modal-aditivo').classList.remove('open');
 }
 async function salvarAditivo() {
@@ -437,17 +460,19 @@ async function salvarAditivo() {
     novo_valor_mensal: parseMoedaInput(document.getElementById('ad-novo-valor').value),
     nova_data_vencimento: document.getElementById('ad-nova-data-venc').value || null,
   };
+  const editando = _aditivoEditandoId;
   try {
-    const res = await fetch(`/api/detin/contratos/${_contratoEditandoId}/aditivos`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
+    const res = await fetch(
+      editando ? `/api/detin/aditivos/${editando}` : `/api/detin/contratos/${_contratoEditandoId}/aditivos`,
+      { method: editando ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    );
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Erro ao salvar'); }
     fecharModalAditivo();
     await carregarAditivos(_contratoEditandoId);
     delete _aditivosCache[_contratoEditandoId];
     if (body.nova_data_vencimento) document.getElementById('mc-data-vencimento').value = body.nova_data_vencimento;
     if (body.novo_valor_mensal) document.getElementById('mc-valor-mensal').value = fmtMoedaInput(body.novo_valor_mensal);
-    toast('Aditivo registrado.');
+    toast(editando ? 'Aditivo atualizado.' : 'Aditivo registrado.');
     carregarChips();
   } catch (e) {
     msg.textContent = 'Erro: ' + e.message;
